@@ -617,6 +617,7 @@ final class LocalCopyTests: XCTestCase {
             (origin + "[extensions]\n\tworktreeConfig = false\n", nil),
             (origin, "objects/info/http-alternates"),
             (origin, "unreadable file"),
+            (origin + "[remote.x \"origin\"]\n\tpromisor = true\n", nil),
         ]
         for (config, extra) in cases {
             let f = try LocalCopyFixture(); defer { f.remove() }
@@ -1011,9 +1012,15 @@ final class LocalCopyTests: XCTestCase {
     /// The exit status of `git config -f <file> --get remote.origin.url` and the url it reads
     /// (nil when it reads none): 1 means the key is missing, 128 that git refused the file.
     private func gitConfigURL(_ file: String) throws -> (status: Int32, url: String?) {
+        try gitConfig(["config", "-f", file, "--get", "remote.origin.url"])
+    }
+
+    /// `git <arguments>` with no user or system configuration: its exit status, and its output
+    /// without the final line feed (nil unless it succeeded).
+    private func gitConfig(_ arguments: [String]) throws -> (status: Int32, url: String?) {
         let p = Process()
         p.executableURL = URL(fileURLWithPath: "/usr/bin/env")
-        p.arguments = ["git", "config", "-f", file, "--get", "remote.origin.url"]
+        p.arguments = ["git"] + arguments
         p.environment = ["PATH": ProcessInfo.processInfo.environment["PATH"] ?? "/usr/bin:/bin",
                          "HOME": fx.home, "GIT_CONFIG_NOSYSTEM": "1", "GIT_CONFIG_GLOBAL": "/dev/null"]
         let out = Pipe()
@@ -1025,6 +1032,32 @@ final class LocalCopyTests: XCTestCase {
         guard p.terminationStatus == 0 else { return (p.terminationStatus, nil) }
         if bytes.last == 0x0A { bytes.removeLast() }
         return (0, String(decoding: bytes, as: UTF8.self))
+    }
+
+    // spec-example: local-copy-source / keys as git names them
+    func testKeysAsGitNamesThem() throws {
+        let cases: [(String, String)] = [
+            ("[remote \"origin\"]", "remote.origin.url"),
+            ("[remote.x \"origin\"]", "remote.x.origin.url"),
+            ("[Remote.X \"Origin\"]", "remote.x.Origin.url"),
+            ("[remote.Origin]", "remote.origin.url"),
+            ("[remote.a.B]", "remote.a.b.url"),
+        ]
+        for (header, expected) in cases {
+            let bytes = Array((header + "\n\turl = u\n").utf8)
+            // joined back with dots, `remote.x` + `origin` and `remote` + `x.origin` read the same:
+            // compare the parts, split as git splits a key (section up to the first dot, key after the last)
+            let parts = (GitConfig.parse(bytes: bytes) ?? []).filter { !$0.key.isEmpty }
+                .map { [$0.section, $0.subsection ?? "", $0.key] }
+            let first = expected.firstIndex(of: ".")!, last = expected.lastIndex(of: ".")!
+            let gitParts = [String(expected[..<first]),
+                            first == last ? "" : String(expected[expected.index(after: first)..<last]),
+                            String(expected[expected.index(after: last)...])]
+            XCTAssertEqual(parts, [gitParts], header)
+            let file = fx.home + "/key-case"
+            try Data(bytes).write(to: URL(fileURLWithPath: file))
+            XCTAssertEqual(try gitConfig(["config", "-f", file, "--name-only", "--list"]).url, expected, "git: " + header)
+        }
     }
 
     // spec-example: local-copy-source / blanks as git reads them

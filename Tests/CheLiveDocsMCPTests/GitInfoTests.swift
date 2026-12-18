@@ -37,11 +37,22 @@ final class GitInfoTests: XCTestCase {
         git(["commit", "-q", "-m", name], in: dir)
     }
 
+    /// A real clone of a bare `origin` holding one commit, with a second commit made in the
+    /// clone itself, so that the commit `HEAD` names is a loose object of the clone only.
+    private func cloneWithLocalCommit(_ name: String) -> String {
+        let origin = base + "/\(name)-origin.git", work = base + "/\(name)-work", clone = base + "/" + name
+        git(["init", "-q", "--bare", origin])
+        git(["clone", "-q", origin, work])
+        commit(work, "a.txt")
+        git(["push", "-q", "-u", "origin", "main"], in: work)
+        git(["clone", "-q", origin, clone])
+        commit(clone, "b.txt")
+        return clone
+    }
+
     // spec-example: local-copy-source / missing commit
     func testMissingCommit() throws {
-        let repoDir = base + "/broken"
-        git(["init", "-q", repoDir])
-        commit(repoDir, "a.txt")
+        let repoDir = cloneWithLocalCommit("broken")
         let head = git(["rev-parse", "HEAD"], in: repoDir).trimmingCharacters(in: .whitespacesAndNewlines)
         XCTAssertEqual(ProcessGitInfo().head(of: repoDir), head)
         // remove the loose object of the commit HEAD names
@@ -53,17 +64,38 @@ final class GitInfoTests: XCTestCase {
 
     // spec-example: local-copy-source / replaced commit
     func testReplacedCommit() throws {
-        let repoDir = base + "/replaced"
-        git(["init", "-q", repoDir])
-        commit(repoDir, "a.txt")
+        let repoDir = cloneWithLocalCommit("replaced")
         let first = git(["rev-parse", "HEAD"], in: repoDir).trimmingCharacters(in: .whitespacesAndNewlines)
-        commit(repoDir, "b.txt")
+        commit(repoDir, "c.txt")
         let head = git(["rev-parse", "HEAD"], in: repoDir).trimmingCharacters(in: .whitespacesAndNewlines)
         git(["replace", head, first], in: repoDir)
         let object = repoDir + "/.git/objects/" + head.prefix(2) + "/" + head.dropFirst(2)
         try FileManager.default.setAttributes([.posixPermissions: 0o644], ofItemAtPath: object)
         try FileManager.default.removeItem(atPath: object)
         XCTAssertNil(ProcessGitInfo().head(of: repoDir))
+    }
+
+    // spec-example: local-copy-source / user and system git configuration
+    func testUserAndSystemGitConfiguration() throws {
+        let repoDir = cloneWithLocalCommit("isolated")
+        let head = git(["rev-parse", "HEAD"], in: repoDir).trimmingCharacters(in: .whitespacesAndNewlines)
+        // a configuration git refuses to read: any git that reads it fails
+        let home = base + "/home", bad = base + "/bad.gitconfig"
+        try FileManager.default.createDirectory(atPath: home, withIntermediateDirectories: true)
+        try "[core\n\tbroken\n".write(toFile: home + "/.gitconfig", atomically: true, encoding: .utf8)
+        try "[core\n\tbroken\n".write(toFile: bad, atomically: true, encoding: .utf8)
+        let saved = ProcessInfo.processInfo.environment["HOME"]
+        setenv("HOME", home, 1); setenv("GIT_CONFIG_GLOBAL", bad, 1); setenv("GIT_CONFIG_SYSTEM", bad, 1)
+        defer {
+            if let saved { setenv("HOME", saved, 1) } else { unsetenv("HOME") }
+            unsetenv("GIT_CONFIG_GLOBAL"); unsetenv("GIT_CONFIG_SYSTEM")
+        }
+        let env = ProcessGitInfo.environment(for: repoDir)
+        XCTAssertEqual(env["GIT_CONFIG_NOSYSTEM"], "1")
+        XCTAssertEqual(env["GIT_CONFIG_GLOBAL"], "/dev/null")
+        XCTAssertNil(env["GIT_CONFIG_SYSTEM"])
+        XCTAssertEqual(env["HOME"], home)
+        XCTAssertEqual(ProcessGitInfo().head(of: repoDir), head)
     }
 
     // spec-example: local-copy-source / no other repository

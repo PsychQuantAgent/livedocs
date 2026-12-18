@@ -120,7 +120,14 @@ enum GitConfig {
                 }
                 guard !atEnd else { return false }
                 i += 1
-                sub = s   // git requires `]` right after the closing quote: no blanks here
+                // git requires `]` right after the closing quote: no blanks here. A dotted name splits
+                // as git splits the key: `[remote.x "origin"]` is the remote `x.origin`, in section `remote`
+                if let dot = name.firstIndex(of: ".") {
+                    sub = String(name[name.index(after: dot)...]).lowercased() + "." + s
+                    name = String(name[..<dot])
+                } else {
+                    sub = s
+                }
             } else if hadBlanks {
                 return false                             // `[core ]`: blanks must lead to a quote
             } else if let dot = name.firstIndex(of: ".") {
