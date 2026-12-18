@@ -120,4 +120,38 @@ final class LocalCopyEngineTests: XCTestCase {
             }
         }
     }
+
+    // spec-example: local-copy-source / anonymous client
+    func testAnonymousClient() async throws {
+        for cfg in [URLSessionHTTPClient().configuration,
+                    URLSessionHTTPClient(timeout: 10, maxResponseBytes: 1_000_000,
+                                         protocolClasses: [RecordingTransport.self]).configuration] {
+            XCTAssertFalse(cfg.httpShouldSetCookies)
+            XCTAssertEqual(cfg.httpCookieAcceptPolicy, .never)
+            XCTAssertNil(cfg.httpCookieStorage)
+            XCTAssertNil(cfg.urlCredentialStorage)
+        }
+        let client = URLSessionHTTPClient(timeout: 10, maxResponseBytes: 1_000_000, protocolClasses: [RecordingTransport.self])
+        RecordingTransport.headers = []
+        // an address that needs no name lookup; the transport answers, so nothing leaves the machine
+        _ = try await client.get("https://140.82.112.4/example-org/private-tools", headers: [:])
+        _ = try await client.get("https://140.82.112.4/example-org/private-tools", headers: [:])
+        XCTAssertEqual(RecordingTransport.headers.map { $0.keys.sorted() }, [["User-Agent"], ["User-Agent"]])
+    }
+}
+
+/// A transport that answers 200 with a cookie and records the headers of every request.
+final class RecordingTransport: URLProtocol {
+    static var headers: [[String: String]] = []
+    override class func canInit(with request: URLRequest) -> Bool { true }
+    override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
+    override func startLoading() {
+        RecordingTransport.headers.append(request.allHTTPHeaderFields ?? [:])
+        let response = HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: "HTTP/1.1",
+                                       headerFields: ["Set-Cookie": "s=1; Path=/", "Content-Type": "text/plain"])!
+        client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
+        client?.urlProtocol(self, didLoad: Data("ok".utf8))
+        client?.urlProtocolDidFinishLoading(self)
+    }
+    override func stopLoading() {}
 }

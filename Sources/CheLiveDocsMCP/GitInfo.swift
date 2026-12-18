@@ -18,8 +18,11 @@ struct ProcessGitInfo: GitInfoReading {
     /// upstream of the checked-out branch belongs to the remote `origin` (its remote is
     /// `origin` and its ref is under `refs/remotes/origin/`); anything else is unknown (nil).
     func commitsBehindUpstream(of directory: String) -> Int? {
+        // the checked-out branch is found by `%(HEAD)`, so its name (which need not be UTF-8)
+        // never goes back to git as an argument
         guard let branch = git(directory, ["symbolic-ref", "-q", "HEAD"]), !branch.isEmpty,
-              git(directory, ["for-each-ref", "--format=%(upstream:remotename)", branch]) == "origin",
+              let heads = git(directory, ["for-each-ref", "--format=%(HEAD)%(upstream:remotename)", "refs/heads/"]),
+              heads.split(separator: "\n", omittingEmptySubsequences: true).filter({ $0.hasPrefix("*") }) == ["*origin"],
               let upstream = git(directory, ["rev-parse", "--symbolic-full-name", "@{upstream}"]),
               upstream.hasPrefix("refs/remotes/origin/") else { return nil }
         return git(directory, ["rev-list", "--count", "HEAD..@{upstream}"]).flatMap { Int($0) }

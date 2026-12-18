@@ -122,6 +122,7 @@ When no installed plugin of the repository is found, the system SHALL look for g
 | `~/code` | the clone's origin is `git://github.com/example-org/private-tools.git` | none |
 | `~/code` | the clone's origin is `GIT@github.com:example-org/private-tools.git` | none |
 | `~/code` | the clone's origin is `git@GitHub.com:example-org/private-tools.git` | `<home>/code/private-tools` |
+| `~/code` | the clone's origin is `git@github`, the byte `0x0E`, `com:example-org/private-tools.git` | none |
 | `~/code` | the clone's origin is `https://github.com/example-org/private-tools/` (a trailing `/`) | none |
 | `~/code` | the clone's origin is `https://github.com.example.net/example-org/private-tools` | none |
 | `~/code` | the clone's origin is `https://github.com:x/example-org/private-tools` (a port that is not digits) | none |

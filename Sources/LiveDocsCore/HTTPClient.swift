@@ -78,7 +78,20 @@ public struct URLSessionHTTPClient: HTTPClient {
     private let maxResponseBytes: Int
 
     public init(timeout: TimeInterval = 10, maxResponseBytes: Int = 10_000_000) {
+        self.init(timeout: timeout, maxResponseBytes: maxResponseBytes, protocolClasses: nil)
+    }
+
+    /// `protocolClasses` replaces the transport: a seam for tests, which see the request
+    /// exactly as the client hands it on.
+    init(timeout: TimeInterval, maxResponseBytes: Int, protocolClasses: [AnyClass]?) {
         let cfg = URLSessionConfiguration.ephemeral
+        // anonymous: an ephemeral session still keeps the cookies a response sets and sends
+        // them back, and answers challenges from its credential store; neither is kept here
+        cfg.httpShouldSetCookies = false
+        cfg.httpCookieAcceptPolicy = .never
+        cfg.httpCookieStorage = nil
+        cfg.urlCredentialStorage = nil
+        if let protocolClasses { cfg.protocolClasses = protocolClasses }
         cfg.timeoutIntervalForRequest = timeout
         cfg.requestCachePolicy = .reloadIgnoringLocalCacheData   // "latest" means latest
         let delegate = SSRFGuardDelegate()
@@ -87,6 +100,9 @@ public struct URLSessionHTTPClient: HTTPClient {
         self.timeout = timeout
         self.maxResponseBytes = maxResponseBytes
     }
+
+    /// The configuration of the session every request goes through (for tests).
+    var configuration: URLSessionConfiguration { session.configuration }
 
     public func get(_ url: String, headers: [String: String]) async throws -> HTTPResponse {
         let u = try guardedURL(url)

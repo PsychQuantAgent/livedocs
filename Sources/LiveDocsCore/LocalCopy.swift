@@ -33,8 +33,12 @@ public struct RepoID: Sendable, Equatable, CustomStringConvertible {
         // compared as written: spaces kept inside quotes in a git config are part of the value
         let s = url
         var rest: Substring
-        if s.lowercased().hasPrefix("git@github.com:") {
-            rest = s.dropFirst("git@github.com:".count)
+        // `git@` written exactly so; only the host compares case-insensitively (by bytes: the
+        // prefix is ASCII, so dropping its byte count leaves the rest as written)
+        let scp = Array("git@".utf8), host = Array("github.com:".utf8), b = Array(s.utf8)
+        if b.starts(with: scp), b.count >= scp.count + host.count,
+           zip(b[scp.count..<(scp.count + host.count)], host).allSatisfy({ ($0 >= 0x41 && $0 <= 0x5A ? $0 + 0x20 : $0) == $1 }) {
+            rest = Substring(String(decoding: b[(scp.count + host.count)...], as: UTF8.self))
         } else if let scheme = s.range(of: "://") {
             guard ["https", "ssh"].contains(s[..<scheme.lowerBound].lowercased()) else { return nil }
             var after = s[scheme.upperBound...]
@@ -191,7 +195,9 @@ public struct LocalCopyLocator: LocalCopyLocating {
             // real path cannot be told is treated as possibly inside.
             if LocalPath.hasNUL(home) { continue }
             let realHome = LocalPath.real(home)
-            if realHome == nil && FileManager.default.fileExists(atPath: home) { continue }
+            // no real path: only a home known to be missing lets clones through; any other
+            // failure (a directory on the way that cannot be searched) is not knowing
+            if realHome == nil && !LocalPath.isKnownMissing(home) { continue }
             if let realHome, LocalPath.isInside(realHome, root: root) { continue }
             // git runs only on the clone's own data: not for a partial clone (it may fetch
             // missing objects), nor when the config includes other files, the object store
@@ -379,6 +385,15 @@ enum LocalPath {
 
     static func string(fromCString p: UnsafePointer<CChar>) -> String? {
         string(fromPathBytes: Array(UnsafeBufferPointer(start: p, count: strlen(p))).map { UInt8(bitPattern: $0) })
+    }
+
+    /// Whether an entry on the path is known not to exist: `lstat` fails with `ENOENT` or
+    /// `ENOTDIR`. Any other failure, or success, is not knowing that.
+    static func isKnownMissing(_ path: String) -> Bool {
+        guard !hasNUL(path) else { return false }
+        var st = stat()
+        if lstat(path, &st) == 0 { return false }
+        return errno == ENOENT || errno == ENOTDIR
     }
 
     /// Names in the order of their UTF-8 bytes. Compared as Swift strings, two spellings of

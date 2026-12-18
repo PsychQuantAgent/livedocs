@@ -115,6 +115,33 @@ final class GitInfoTests: XCTestCase {
         XCTAssertEqual(ProcessGitInfo().commitsBehindUpstream(of: behind), 2)
     }
 
+    // spec-example: local-copy-source / upstream kinds
+    func testUpstreamOfABranchNamedInBytes() throws {
+        let origin = base + "/nu-origin.git", work = base + "/nu-work", behind = base + "/nu-behind"
+        git(["init", "-q", "--bare", origin])
+        git(["clone", "-q", origin, work])
+        commit(work, "a.txt")
+        git(["push", "-q", "-u", "origin", "main"], in: work)
+        git(["clone", "-q", origin, behind])
+        commit(work, "b.txt"); commit(work, "c.txt")
+        git(["push", "-q", "origin", "main"], in: work)
+        git(["fetch", "-q"], in: behind)
+        let sha = git(["rev-parse", "HEAD"], in: behind).trimmingCharacters(in: .whitespacesAndNewlines)
+        // a branch whose name holds the byte 0xFF: a file system that keeps names as UTF-8 cannot
+        // hold it as a loose ref, so it is recorded in packed-refs only (with no `sorted` trait)
+        let gitDir = behind + "/.git", name = Array("refs/heads/feat".utf8) + [0xFF]
+        let existing = (try? String(contentsOfFile: gitDir + "/packed-refs", encoding: .utf8)) ?? ""
+        let kept = existing.split(separator: "\n").filter { !$0.hasPrefix("#") }.map { $0 + "\n" }.joined()
+        let packed = Array("# pack-refs with: peeled fully-peeled \n".utf8) + Array(kept.utf8)
+            + Array("\(sha) ".utf8) + name + [0x0A]
+        try Data(packed).write(to: URL(fileURLWithPath: gitDir + "/packed-refs"))
+        try Data(Array("ref: ".utf8) + name + [0x0A]).write(to: URL(fileURLWithPath: gitDir + "/HEAD"))
+        let config = try Data(contentsOf: URL(fileURLWithPath: gitDir + "/config"))
+        try (config + Data(Array("[branch \"feat".utf8) + [0xFF] + Array("\"]\n\tremote = origin\n\tmerge = refs/heads/main\n".utf8)))
+            .write(to: URL(fileURLWithPath: gitDir + "/config"))
+        XCTAssertEqual(ProcessGitInfo().commitsBehindUpstream(of: behind), 2)
+    }
+
     // spec-example: local-copy-source / no other repository
     func testNoOtherRepository() throws {
         // the outer repository's branch is two commits behind its origin, so the outer

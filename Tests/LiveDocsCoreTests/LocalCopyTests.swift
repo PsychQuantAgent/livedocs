@@ -626,11 +626,35 @@ final class LocalCopyTests: XCTestCase {
         try fx.clone(at: fx.base + "/roots/private-tools", origin: "https://github.com/example-org/private-tools")
         try fx.cloneRoots([fx.base + "/roots"])
         let target = repo("example-org/private-tools")
-        XCTAssertNotNil(LocalCopyLocator(claudeDir: fx.claudeDir, cloneRootsFile: fx.cloneRootsFile, home: fx.home,
-                                         git: FakeGit()).clone(ofRepo: target))
-        // the part before the NUL names nothing, so a call that cut the path there would see no home
-        XCTAssertNil(LocalCopyLocator(claudeDir: fx.claudeDir, cloneRootsFile: fx.cloneRootsFile,
-                                      home: fx.base + "/missing-home\u{0}x", git: FakeGit()).clone(ofRepo: target))
+        let locked = fx.base + "/locked"
+        try FileManager.default.createDirectory(atPath: locked + "/home", withIntermediateDirectories: true)
+        try FileManager.default.setAttributes([.posixPermissions: 0], ofItemAtPath: locked)
+        defer { try? FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: locked) }
+        let cases: [(String, String, Bool)] = [
+            ("an existing directory", fx.home, true),
+            ("a path that does not exist", fx.base + "/missing-home", true),
+            // the part before the NUL names nothing, so a call that cut the path there would see no home
+            ("a path holding a NUL character", fx.base + "/missing-home\u{0}x", false),
+            ("a directory inside a directory the server cannot search", locked + "/home", false),
+        ]
+        for (label, home, found) in cases {
+            let locator = LocalCopyLocator(claudeDir: fx.claudeDir, cloneRootsFile: fx.cloneRootsFile, home: home, git: FakeGit())
+            XCTAssertEqual(locator.clone(ofRepo: target) != nil, found, label)
+        }
+    }
+
+    // spec-example: local-copy-source / clone lookup cases
+    func testScpAccountWrittenExactly() throws {
+        let target = repo("example-org/private-tools")
+        for (origin, found) in [("GIT@github.com:example-org/private-tools.git", false),
+                                ("git@GitHub.com:example-org/private-tools.git", true),
+                                // only letters fold: a control byte that ORs to `.` is not a dot
+                                ("git@github\u{0E}com:example-org/private-tools.git", false)] {
+            let f = try LocalCopyFixture(); defer { f.remove() }
+            try f.clone(at: f.home + "/code/private-tools", origin: origin)
+            try f.cloneRoots(["~/code"])
+            XCTAssertEqual(f.locator().clone(ofRepo: target) != nil, found, origin)
+        }
     }
 
     // spec-example: local-copy-source / data outside the clone
@@ -997,7 +1021,8 @@ final class LocalCopyTests: XCTestCase {
     func testListingInByteOrder() throws {
         let root = try readableCopy()
         XCTAssertEqual(mkdir(root + "/order", 0o755), 0)
-        for name in ["\u{E4}a.md", "a\u{308}x.md"] {
+        XCTAssertEqual(mkdir(root + "/order/a", 0o755), 0)
+        for name in ["a.md", "\u{E4}a.md", "a\u{308}x.md"] {
             let fd = open(root + "/order/" + name, O_CREAT | O_WRONLY, 0o644)
             XCTAssertGreaterThanOrEqual(fd, 0)
             close(fd)
@@ -1005,7 +1030,8 @@ final class LocalCopyTests: XCTestCase {
         let text = try LocalCopyReader.read(address: "local+plugin://docs-plugin@example-market/order/",
                                             locator: fx.locator(), maxBytes: 200_000)
         // compared as bytes: as Swift strings the two orders could compare equal
-        XCTAssertEqual(Array(text.utf8), Array("a\u{308}x.md\n\u{E4}a.md".utf8))
+        // `a.md` before `a/`: each name is sorted with its trailing `/`
+        XCTAssertEqual(Array(text.utf8), Array("a.md\na/\na\u{308}x.md\n\u{E4}a.md".utf8))
     }
 
     // spec-example: local-copy-source / listing that fails partway
@@ -1013,18 +1039,21 @@ final class LocalCopyTests: XCTestCase {
         let root = try readableCopy()
         try fx.write(root + "/references/b.md", "b")
         let address = "local+plugin://docs-plugin@example-market/references/"
-        var calls = 0
+        // entries are read as they are until one that the listing keeps (not `.` or `..`) is in,
+        // then the next read fails: a listing already holding a name is still refused
+        var listed = false
         XCTAssertThrowsError(try LocalCopyReader.read(address: address, locator: fx.locator(), maxBytes: 200_000,
                                                       afterResolving: { _ in },
                                                       readEntry: { dir in
-                                                          calls += 1
-                                                          if calls == 1 { return readdir(dir) }
-                                                          errno = EIO   // a read error, not the end of the directory
-                                                          return nil
+                                                          if listed { errno = EIO; return nil }   // a read error, not the end
+                                                          guard let entry = readdir(dir) else { return nil }
+                                                          var raw = entry.pointee.d_name
+                                                          if withUnsafeBytes(of: &raw, { $0.first }) != UInt8(ascii: ".") { listed = true }
+                                                          return entry
                                                       })) { error in
             XCTAssertEqual(error as? LocalCopyError, .notFound(address))
         }
-        XCTAssertEqual(calls, 2)
+        XCTAssertTrue(listed)
         // read as it is, the same directory lists its names
         XCTAssertEqual(try LocalCopyReader.read(address: address, locator: fx.locator(), maxBytes: 200_000),
                        "b.md\nguide.md\nlink-in\nlink-out")
