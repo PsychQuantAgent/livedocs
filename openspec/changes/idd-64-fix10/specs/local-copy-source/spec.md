@@ -22,6 +22,7 @@ The system SHALL find installed plugins of a repository only from records alread
 | `example-org/private-tools` | `example-org/private-tools` | `.` | yes |
 | `example-org/private-tools` | `example-org/private-tools` | `plugins/tools` | no |
 | `example-org/private-tools` | `example-org/private-tools` | `./` followed by U+0301 and `plugin` | yes |
+| `example-org/private-tools` | `example-org/market` | `{"source": "url", "url": "https://github.com/example-org/private-tools/"}` (a trailing `/`) | no |
 | `example-org/private-tools` | `example-org/private-tools` | `../tools` | no |
 | `example-org/private-tools` | `example-org/market` | `{"source": "github"}` | no |
 | `example-org/private-tools` | `example-org/market` | `{"source": "npm", "url": "https://github.com/example-org/private-tools"}` | no |

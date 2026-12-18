@@ -465,10 +465,6 @@ enum LocalPath {
 
     /// The text of a regular file of at most `maxBytes`, opened without following a
     /// symbolic link in its last component; nil for anything else.
-    static func readRegularFile(_ path: String, maxBytes: Int) -> String? {
-        readRegularFileBytes(path, maxBytes: maxBytes).flatMap { String(bytes: $0, encoding: .utf8) }
-    }
-
     /// The bytes of a regular file of at most `maxBytes`, opened without following a
     /// symbolic link in its last component; nil for anything else.
     static func readRegularFileBytes(_ path: String, maxBytes: Int) -> [UInt8]? {

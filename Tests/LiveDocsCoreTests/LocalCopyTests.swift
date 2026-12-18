@@ -157,6 +157,8 @@ final class LocalCopyTests: XCTestCase {
              #"{"source": "url", "url": "https://github.com/example-org/private-tools.git"}"#, true),
             ("example-org/private-tools", "example-org/market",
              #"{"source": "url", "url": " https://github.com/example-org/private-tools.git"}"#, false),
+            ("example-org/private-tools", "example-org/market",
+             #"{"source": "url", "url": "https://github.com/example-org/private-tools/"}"#, false),
         ]
         for (looked, marketRepo, source, found) in rows {
             let f = try LocalCopyFixture()
@@ -935,7 +937,9 @@ final class LocalCopyTests: XCTestCase {
         // the real path of the target cannot be decoded
         XCTAssertThrowsError(try LocalCopyReader.read(address: address, locator: fx.locator(), maxBytes: 200_000,
                                                       afterResolving: { _ in }, resolve: undecodable,
-                                                      openedPath: LocalPath.path(ofOpenFile:)))
+                                                      openedPath: LocalPath.path(ofOpenFile:))) { error in
+            XCTAssertEqual(error as? LocalCopyError, .notFound(address))
+        }
         // the path of the opened file cannot be decoded
         XCTAssertThrowsError(try LocalCopyReader.read(address: address, locator: fx.locator(), maxBytes: 200_000,
                                                       afterResolving: { _ in }, resolve: LocalPath.real,
