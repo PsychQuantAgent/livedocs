@@ -85,7 +85,10 @@ upgrade prompt. A bare conceptual question with no consuming project → skip th
     as its own argv element, or, through a shell, inside single quotes with each `'` written as
     `'\''` — never inside double quotes, where `$` and backquotes would still be expanded), run it only if they confirm, then
     call `resolve_source{repo}` again and answer from the updated copy, citing the version it now
-    reports (not the one from before the update); declined or `false` → answer from the copy as is;
+    reports (not the one from before the update). If the update fails (a diverged clone makes
+    `pull --ff-only` refuse), say the copy was not updated, call `resolve_source{repo}` again for
+    its version, and answer from the copy as it is — do not try another way to update it;
+    declined or `false` → answer from the copy as is;
     `null` → answer from the copy and say the remote state is unknown.
 
 **Install is a confirmed mutation** — never install or upgrade without **explicit user

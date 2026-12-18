@@ -238,6 +238,15 @@ final class LocalCopyTests: XCTestCase {
                         #"{"version": 2, "plugins": {"p1@market-a": "# + records + "}}")
             XCTAssertEqual(f.locator().copies(ofRepo: target), [])
         }
+        // the marketplace's plugin list names the plugin twice, with different sources
+        do {
+            let f = try LocalCopyFixture(); defer { f.remove() }
+            try f.marketplace("market-a", repo: "example-org/private-tools",
+                              plugins: [("p1", #""./plugin""#, nil),
+                                        ("p1", #"{"source": "github", "repo": "example-org/other-tools"}"#, nil)])
+            try f.install("p1", "market-a", version: "0.1.0")
+            XCTAssertEqual(f.locator().copies(ofRepo: target), [])
+        }
         // a record without a version
         do {
             let f = try LocalCopyFixture(); defer { f.remove() }
@@ -372,10 +381,16 @@ final class LocalCopyTests: XCTestCase {
             ("\turl = \"https://github.com/example-org/private-tools.git\" # main remote", true),
             ("\turl = https://github.com/example-org/private-\\\ntools", true),
             ("\turl = https://github.com/example-org/private-toolsx\\b", false),
+            ("\u{FEFF}\turl = https://github.com/example-org/private-tools", true),
+            ("\turl = https://github.com/example-org/other-tools\n\turl = https://github.com/example-org/private-tools", false),
         ]
         for (line, found) in lines {
             let f = try LocalCopyFixture(); defer { f.remove() }
-            try f.write(f.home + "/code/private-tools/.git/config", "[remote \"origin\"]\n" + line + "\n")
+            // a byte order mark belongs at the very start of the file
+            let text = line.hasPrefix("\u{FEFF}")
+                ? "\u{FEFF}[remote \"origin\"]\n" + line.dropFirst() + "\n"
+                : "[remote \"origin\"]\n" + line + "\n"
+            try f.write(f.home + "/code/private-tools/.git/config", text)
             try f.cloneRoots(["~/code"])
             XCTAssertEqual(f.locator().clone(ofRepo: target) != nil, found, line)
         }
@@ -419,6 +434,14 @@ final class LocalCopyTests: XCTestCase {
         }
     }
 
+    // spec-example: local-copy-source / origin values
+    func testByteOrderMarkInConfigText() throws {
+        // the locator's file read already drops a leading byte order mark; the parser
+        // drops it too, so text that still holds one reads the same
+        let config = try XCTUnwrap(GitConfig.parse("\u{FEFF}[remote \"origin\"]\n\turl = https://github.com/example-org/private-tools\n"))
+        XCTAssertEqual(GitConfig.originURL(config), "https://github.com/example-org/private-tools")
+    }
+
     // spec-example: local-copy-source / escapes in origin
     func testEscapesInOrigin() throws {
         let config = try XCTUnwrap(GitConfig.parse("[remote \"origin\"]\n\turl = https://github.com/example-org/private-toolsx\\b\n"))
@@ -445,6 +468,9 @@ final class LocalCopyTests: XCTestCase {
             (origin + "[extensions]\n\tworktreeConfig = true\n", nil),
             (origin, "objects -> link"),
             (origin, "config.worktree"),
+            (origin + "\tpartialclonefilter = blob:none\n", nil),
+            (origin, "objects/info/http-alternates"),
+            (origin, "unreadable file"),
         ]
         for (config, extra) in cases {
             let f = try LocalCopyFixture(); defer { f.remove() }
@@ -453,6 +479,9 @@ final class LocalCopyTests: XCTestCase {
             if extra == "objects -> link" {
                 try FileManager.default.createDirectory(atPath: f.base + "/store/objects", withIntermediateDirectories: true)
                 try FileManager.default.createSymbolicLink(atPath: dir + "/.git/objects", withDestinationPath: f.base + "/store/objects")
+            } else if extra == "unreadable file" {
+                try f.write(dir + "/.git/HEAD", "ref: refs/heads/main\n")
+                try FileManager.default.setAttributes([.posixPermissions: 0], ofItemAtPath: dir + "/.git/HEAD")
             } else if let extra { try f.write(dir + "/.git/" + extra, "/elsewhere/objects\n") }
             try f.cloneRoots(["~/code"])
             let git = CountingGit()
@@ -560,13 +589,26 @@ final class LocalCopyTests: XCTestCase {
         XCTAssertEqual(try read("references/guide.md"), "guide text\n")
         XCTAssertEqual(try read("references/"), "guide.md\nlink-in\nlink-out")
         XCTAssertEqual(try read(""), "README.md\nreferences/")
-        XCTAssertThrowsError(try read("../other-plugin/secret.md"))
+        // a sibling file that exists: refused for the path, not for a missing file
+        try fx.write(root + "/../other-plugin/secret.md", "sibling secret\n")
+        XCTAssertThrowsError(try read("../other-plugin/secret.md")) { error in
+            let e = error as? LocalCopyError
+            XCTAssertTrue(e == .hiddenPath("local+plugin://docs-plugin@example-market/../other-plugin/secret.md")
+                       || e == .outsideRoot("local+plugin://docs-plugin@example-market/../other-plugin/secret.md"), "\(error)")
+        }
         XCTAssertThrowsError(try read("references/link-out")) { error in
             XCTAssertEqual(error as? LocalCopyError,
                            .outsideRoot("local+plugin://docs-plugin@example-market/references/link-out"))
         }
         XCTAssertEqual(try read("references/link-in"), "guide text\n")
-        XCTAssertThrowsError(try read("/etc/hosts"))
+        // an absolute path is refused as such, although the copy holds `etc/hosts`
+        try fx.write(root + "/etc/hosts", "copy's own hosts\n")
+        XCTAssertThrowsError(try read("/etc/hosts")) { error in
+            XCTAssertEqual(error as? LocalCopyError, .outsideRoot("local+plugin://docs-plugin@example-market//etc/hosts"))
+        }
+        // a file at the root whose name starts with a combining mark
+        try fx.write(root + "/\u{301}note.md", "accent note\n")
+        XCTAssertEqual(try read("\u{301}note.md"), "accent note\n")
 
         // hidden components: requested, and reached through a link inside the root
         try fx.write(root + "/.git/config", "[remote \"origin\"]\n\turl = https://user:token@github.com/o/r\n")

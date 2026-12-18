@@ -19,13 +19,17 @@ enum GitConfig {
 
     /// Every entry in file order, or nil when the text is not valid git configuration.
     static func parse(_ text: String) -> [Entry]? {
-        var p = Parser(Array(text.replacingOccurrences(of: "\r\n", with: "\n").unicodeScalars))
+        var scalars = Array(text.replacingOccurrences(of: "\r\n", with: "\n").unicodeScalars)
+        if scalars.first == "\u{FEFF}" { scalars.removeFirst() }   // a byte order mark, as git allows
+        var p = Parser(scalars)
         return p.parse()
     }
 
-    /// The last `url` of `[remote "origin"]`.
+    /// The one `url` of `[remote "origin"]`; nil when there is none or more than one
+    /// (git fetches from the first, so which repository the clone holds is not certain).
     static func originURL(_ entries: [Entry]) -> String? {
-        entries.last { $0.section == "remote" && $0.subsection == "origin" && $0.key == "url" }?.value
+        let urls = entries.filter { $0.section == "remote" && $0.subsection == "origin" && $0.key == "url" }
+        return urls.count == 1 ? urls[0].value : nil
     }
 
     /// Whether the configuration includes other files (`[include]` or `[includeIf …]`),

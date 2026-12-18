@@ -131,7 +131,9 @@ from the copy already on your machine, without publishing anything and without y
   with `/` only on real subfolders (links are not followed). Text is sanitized like fetched web
   content.
 - livedocs never updates a copy. When the remote is newer, the `look-up` skill asks you first and
-  runs the update only if you agree.
+  runs the update only if you agree; if the update fails it says so and answers from the copy as
+  it is. A clone whose `origin` has several urls, and a plugin its marketplace lists twice, are
+  not used: which repository they hold is not certain.
 
 ## Architecture
 

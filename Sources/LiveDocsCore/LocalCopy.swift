@@ -187,7 +187,7 @@ public struct LocalCopyLocator: LocalCopyLocating {
                 && !FileManager.default.fileExists(atPath: root + "/.git/commondir")
                 && !GitConfig.hasWorktreeConfig(config)
                 && !FileManager.default.fileExists(atPath: root + "/.git/config.worktree")
-                && !LocalPath.hasLinkOrTooMany(root + "/.git", limit: gitEntryLimit)
+                && !LocalPath.hasLinkUnreadableOrTooMany(root + "/.git", limit: gitEntryLimit)
             let behind = ownData ? git.commitsBehindUpstream(of: root) : nil
             return LocalCopy(kind: .clone, copy: dir, root: root, version: ownData ? git.head(of: root) : nil,
                              remoteVersion: nil, remoteNewer: behind.map { $0 > 0 }, asOf: "last fetch",
@@ -255,7 +255,9 @@ public struct LocalCopyLocator: LocalCopyLocating {
               let location = market["installLocation"] as? String,
               let manifest = LocalPath.json(location + "/.claude-plugin/marketplace.json") as? [String: Any],
               let plugins = manifest["plugins"] as? [[String: Any]],
-              let entry = plugins.first(where: { ($0["name"] as? String) == plugin }) else { return nil }
+              // a name listed more than once does not say which source is meant
+              case let named = plugins.filter({ ($0["name"] as? String) == plugin }), named.count == 1,
+              let entry = named.first else { return nil }
         let marketRepo = repoOf(source: market["source"], urlKinds: ["git"])
         let repo: RepoID?
         if let rel = entry["source"] as? String {
@@ -359,21 +361,22 @@ enum LocalPath {
         String(decoding: Array(path.utf8).dropFirst(root.utf8.count), as: UTF8.self)
     }
 
-    /// Whether the tree under `dir` holds a symbolic link, or more than `limit` entries
-    /// (when it cannot be told, the answer is true). Links inside are not followed.
-    static func hasLinkOrTooMany(_ dir: String, limit: Int) -> Bool {
+    /// Whether the tree under `dir` holds a symbolic link, an entry this process cannot
+    /// read or whose kind cannot be told, or more than `limit` entries (when it cannot be
+    /// told, the answer is true). Links inside are not followed.
+    static func hasLinkUnreadableOrTooMany(_ dir: String, limit: Int) -> Bool {
         final class Flag: @unchecked Sendable { var failed = false }
         let unreadable = Flag()
         guard let walk = FileManager.default.enumerator(at: URL(fileURLWithPath: dir),
-                                                        includingPropertiesForKeys: [.isSymbolicLinkKey],
+                                                        includingPropertiesForKeys: [.isSymbolicLinkKey, .isReadableKey],
                                                         errorHandler: { _, _ in unreadable.failed = true; return false })
         else { return true }
         var count = 0
         for case let url as URL in walk {
             count += 1
             if count > limit { return true }
-            guard let values = try? url.resourceValues(forKeys: [.isSymbolicLinkKey]) else { return true }
-            if values.isSymbolicLink == true { return true }
+            guard let values = try? url.resourceValues(forKeys: [.isSymbolicLinkKey, .isReadableKey]),
+                  values.isSymbolicLink == false, values.isReadable == true else { return true }
         }
         return unreadable.failed   // a part that could not be read cannot be told free of links
     }
@@ -470,7 +473,7 @@ public enum LocalCopyReader {
     public static let maxListing = 500
 
     public static func isLocalAddress(_ s: String) -> Bool {
-        s.hasPrefix(pluginScheme) || s.hasPrefix(cloneScheme)
+        s.utf8.starts(with: pluginScheme.utf8) || s.utf8.starts(with: cloneScheme.utf8)
     }
 
     /// Locate the address's copy again, then read the file (sanitized, truncated to
@@ -485,7 +488,7 @@ public enum LocalCopyReader {
     static func read(address: String, locator: LocalCopyLocating, maxBytes: Int,
                      afterResolving: (String) throws -> Void) throws -> String {
         let (copy, path) = try locate(address: address, locator: locator)
-        if path.hasPrefix("/") { throw LocalCopyError.outsideRoot(address) }
+        if path.utf8.first == UInt8(ascii: "/") { throw LocalCopyError.outsideRoot(address) }
         // Hidden components (`.git`, `.env`, …) are never read: a clone's `.git/config`
         // can hold credentials in a remote URL.
         if hasHiddenComponent(path) { throw LocalCopyError.hiddenPath(address) }
@@ -560,24 +563,29 @@ public enum LocalCopyReader {
         path.utf8.split(separator: UInt8(ascii: "/")).contains { $0.first == UInt8(ascii: ".") }
     }
 
-    /// The copy an address names and the path after its prefix.
+    /// The copy an address names and the path after its prefix. The address is cut at
+    /// `/` bytes (0x2F), not at Swift characters: a name that starts with a combining mark
+    /// forms one Character with the `/` before it.
     static func locate(address: String, locator: LocalCopyLocating) throws -> (LocalCopy, String) {
-        if address.hasPrefix(pluginScheme) {
-            let rest = address.dropFirst(pluginScheme.count)
-            let slash = rest.firstIndex(of: "/") ?? rest.endIndex
-            let id = rest[..<slash].split(separator: "@", omittingEmptySubsequences: false).map(String.init)
+        let bytes = Array(address.utf8)
+        let slash = UInt8(ascii: "/")
+        func text(_ b: ArraySlice<UInt8>) -> String { String(decoding: b, as: UTF8.self) }
+        if bytes.starts(with: pluginScheme.utf8) {
+            let rest = bytes[pluginScheme.utf8.count...]
+            let cut = rest.firstIndex(of: slash) ?? rest.endIndex
+            let id = text(rest[..<cut]).split(separator: "@", omittingEmptySubsequences: false).map(String.init)
             guard id.count == 2, RepoID.isValidPart(id[0]), RepoID.isValidPart(id[1]) else {
                 throw LocalCopyError.malformedAddress(address)
             }
-            let path = slash < rest.endIndex ? String(rest[rest.index(after: slash)...]) : ""
+            let path = cut < rest.endIndex ? text(rest[(cut + 1)...]) : ""
             guard let copy = locator.installedPlugin(name: id[0], marketplace: id[1]) else {
                 throw LocalCopyError.copyNotFound(address)
             }
             return (copy, path)
         }
-        if address.hasPrefix(cloneScheme) {
-            let parts = address.dropFirst(cloneScheme.count).split(separator: "/", maxSplits: 2,
-                                                                   omittingEmptySubsequences: false).map(String.init)
+        if bytes.starts(with: cloneScheme.utf8) {
+            let parts = bytes[cloneScheme.utf8.count...].split(separator: slash, maxSplits: 2,
+                                                                omittingEmptySubsequences: false).map(text)
             guard parts.count >= 2, let repo = RepoID(owner: parts[0], name: parts[1]) else {
                 throw LocalCopyError.malformedAddress(address)
             }
