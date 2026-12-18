@@ -354,13 +354,24 @@ enum DottedVersion {
 
 /// Small file-system helpers. `real` is realpath(3): every symbolic link resolved.
 enum LocalPath {
+    /// The path the bytes spell, or nil when they are not valid UTF-8: a lossy decode would
+    /// replace bytes and name another path than the one checked.
+    static func string(fromPathBytes bytes: [UInt8]) -> String? {
+        let text = String(decoding: bytes, as: UTF8.self)
+        return Array(text.utf8) == bytes ? text : nil
+    }
+
+    static func string(fromCString p: UnsafePointer<CChar>) -> String? {
+        string(fromPathBytes: Array(UnsafeBufferPointer(start: p, count: strlen(p))).map { UInt8(bitPattern: $0) })
+    }
+
     /// A NUL would end the path early in every system call: such a path names nothing.
     static func hasNUL(_ path: String) -> Bool { path.utf8.contains(0) }
 
     static func real(_ path: String) -> String? {
         guard !hasNUL(path), let p = realpath(path, nil) else { return nil }
         defer { free(p) }
-        return String(cString: p)
+        return string(fromCString: p)
     }
 
     /// `path` is `root` or lies under it, compared byte for byte: two spellings that are
@@ -430,7 +441,7 @@ enum LocalPath {
         #if canImport(Darwin)
         var buf = [CChar](repeating: 0, count: Int(MAXPATHLEN))
         guard fcntl(fd, F_GETPATH, &buf) != -1 else { return nil }
-        return String(cString: buf)
+        return buf.withUnsafeBufferPointer { string(fromCString: $0.baseAddress!) }
         #else
         return real("/proc/self/fd/\(fd)")
         #endif
@@ -556,7 +567,7 @@ public enum LocalCopyReader {
             if names.count > maxListing { lines.append("(\(names.count - maxListing) more entries not listed)") }
             if hidden == 1 { lines.append("(1 entry not listed: its name cannot be shown as written)") }
             if hidden > 1 { lines.append("(\(hidden) entries not listed: their names cannot be shown as written)") }
-            return TextSanitize.truncateUTF8(TextSanitize.forModel(lines.joined(separator: "\n")), maxBytes: maxBytes)
+            return wholeLines(lines, maxBytes: maxBytes)
         case S_IFREG:
             if Int64(st.st_size) > Int64(maxFileBytes) { throw LocalCopyError.tooLarge(address) }
             guard let data = LocalPath.readAll(fd: fd, limit: maxFileBytes + 1) else { throw LocalCopyError.notFound(address) }
@@ -566,6 +577,22 @@ public enum LocalCopyReader {
         default:
             throw LocalCopyError.notRegular(address)
         }
+    }
+
+    /// The lines joined, cut after a whole line when they would pass `maxBytes`, then the
+    /// truncation note fetched content gets: a name is never cut in two. Every line is
+    /// already unchanged by sanitizing (names) or plain ASCII (notes).
+    static func wholeLines(_ lines: [String], maxBytes: Int) -> String {
+        let cap = max(0, maxBytes)
+        var out = "", used = 0, kept = 0
+        for line in lines {
+            let add = (kept == 0 ? 0 : 1) + line.utf8.count
+            if used + add > cap { break }
+            out += (kept == 0 ? "" : "\n") + line
+            used += add; kept += 1
+        }
+        if kept < lines.count { out += "\n\n[...truncated at \(cap) bytes; raise max_bytes for the rest]" }
+        return out
     }
 
     /// The names in the open directory `fd`, sorted, without names starting with `.`; an
@@ -587,8 +614,9 @@ public enum LocalCopyReader {
             }
             if name.utf8.first == UInt8(ascii: ".") { continue }
             var st = stat()
-            let isDir = fstatat(fd, name, &st, AT_SYMLINK_NOFOLLOW) == 0 && (st.st_mode & S_IFMT) == S_IFDIR
-            names.append(isDir ? name + "/" : name)
+            // a kind that cannot be told is not guessed: the entry is counted, not listed
+            guard fstatat(fd, name, &st, AT_SYMLINK_NOFOLLOW) == 0 else { names.append("\u{0}"); continue }
+            names.append((st.st_mode & S_IFMT) == S_IFDIR ? name + "/" : name)
         }
         return names.sorted()
     }

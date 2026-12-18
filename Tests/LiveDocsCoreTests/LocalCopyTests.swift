@@ -19,6 +19,17 @@ final class CountingGit: GitInfoReading, @unchecked Sendable {
     func commitsBehindUpstream(of directory: String) -> Int? { count(); return 0 }
 }
 
+/// A locator that finds nothing and counts every lookup.
+final class CountingLocator: LocalCopyLocating, @unchecked Sendable {
+    private let lock = NSLock()
+    private var _lookups = 0
+    var lookups: Int { lock.lock(); defer { lock.unlock() }; return _lookups }
+    private func count() { lock.lock(); _lookups += 1; lock.unlock() }
+    func copies(ofRepo repo: RepoID) -> [LocalCopy] { count(); return [] }
+    func installedPlugin(name: String, marketplace: String) -> LocalCopy? { count(); return nil }
+    func clone(ofRepo repo: RepoID) -> LocalCopy? { count(); return nil }
+}
+
 /// A throwaway machine: a Claude directory with marketplace and install records,
 /// a home directory for clones, and a clone-roots file. Every path is under one
 /// temporary directory that the test removes.
@@ -497,6 +508,7 @@ final class LocalCopyTests: XCTestCase {
             ("HEADER [remote \"origin\" ]\n\turl = https://github.com/example-org/private-tools", false),
             ("HEADER [remote\"origin\"]\n\turl = https://github.com/example-org/private-tools", false),
             ("HEADER [core ]\n[remote \"origin\"]\n\turl = https://github.com/example-org/private-tools", false),
+            ("HEADER [core]\n\tbare # note\n[remote \"origin\"]\n\turl = https://github.com/example-org/private-tools", false),
         ]
         for (line, found) in lines {
             let f = try LocalCopyFixture(); defer { f.remove() }
@@ -872,9 +884,40 @@ final class LocalCopyTests: XCTestCase {
     // spec-example: local-copy-source / NUL before lookup
     func testNULBeforeLookup() {
         let address = "local+plugin://missing-plugin@example-market/a\u{0}"
-        XCTAssertThrowsError(try LocalCopyReader.read(address: address, locator: fx.locator(), maxBytes: 200_000)) { error in
+        let locator = CountingLocator()
+        XCTAssertThrowsError(try LocalCopyReader.read(address: address, locator: locator, maxBytes: 200_000)) { error in
             XCTAssertEqual(error as? LocalCopyError, .malformedAddress(address))
         }
+        XCTAssertEqual(locator.lookups, 0)
+    }
+
+    // spec-example: local-copy-source / listing cut at whole names
+    func testListingCutAtWholeNames() throws {
+        let root = try readableCopy()
+        try fx.write(root + "/cut/alpha.md", "a")
+        try fx.write(root + "/cut/alphabet.md", "b")
+        let text = try LocalCopyReader.read(address: "local+plugin://docs-plugin@example-market/cut/",
+                                            locator: fx.locator(), maxBytes: 12)
+        // every line before the truncation note is a whole name
+        let parts = text.components(separatedBy: "\n\n")
+        XCTAssertEqual(parts.first, "alpha.md", text)
+        XCTAssertTrue(parts.last?.contains("truncated") ?? false, text)
+    }
+
+    // spec-example: local-copy-source / entries whose kind cannot be told
+    func testEntriesWhoseKindCannotBeTold() throws {
+        let root = try readableCopy()
+        try fx.write(root + "/shut/a.md", "a")
+        try FileManager.default.createDirectory(atPath: root + "/shut/sub", withIntermediateDirectories: true)
+        try FileManager.default.setAttributes([.posixPermissions: 0o444], ofItemAtPath: root + "/shut")
+        defer { try? FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: root + "/shut") }
+        XCTAssertEqual(try read("shut/"), "(2 entries not listed: their names cannot be shown as written)")
+    }
+
+    // spec-example: local-copy-source / path bytes that are not UTF-8
+    func testPathBytesThatAreNotUTF8() {
+        XCTAssertNil(LocalPath.string(fromPathBytes: [0x2F, 0x61, 0xFF]))
+        XCTAssertEqual(LocalPath.string(fromPathBytes: Array("/a".utf8)), "/a")
     }
 
     // spec-example: local-copy-source / clone-roots location

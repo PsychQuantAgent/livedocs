@@ -128,8 +128,8 @@ enum GitConfig {
             var key = ""
             while !atEnd, isLetter(c[i]) || isDigit(c[i]) || c[i] == "-" { key.unicodeScalars.append(c[i]); i += 1 }
             skipBlanks()
-            if atEnd || c[i] == "\n" || c[i] == "#" || c[i] == ";" {
-                skipLine()
+            // as git: after a key comes the end of the line or `=`; a comment here is invalid
+            if atEnd || c[i] == "\n" {
                 out.append(Entry(section: section, subsection: subsection, key: key.lowercased(), value: nil))
                 return true
             }
