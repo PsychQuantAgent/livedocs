@@ -102,9 +102,11 @@ from the copy already on your machine, without publishing anything and without y
   branch is ahead (as of the last fetch). `remote_newer: null` means it could not be told.
 - Installed plugins are found from Claude Code's own records (`$CLAUDE_CONFIG_DIR`, else
   `~/.claude`). If those records cannot be read, there is simply no local copy. A plugin counts
-  only when its marketplace records name the repository it comes from (a source of `.` or `./…`
-  is the marketplace's own repository), and only when it has one install folder: several
-  installations in different folders are skipped, since which one applies depends on the project.
+  only when its marketplace records name the repository it comes from — a source of `.` or `./…`
+  is the marketplace's own repository (a `github` or `git` marketplace source), a `github` source
+  names its `repo`, a `url` or `git-subdir` source its GitHub `url`; any other kind names none —
+  and only when it has one install folder and a version: several installations in different
+  folders are skipped, since which one applies depends on the project.
 - Clones are looked for only in the folders listed in `$XDG_CONFIG_HOME/livedocs/clone-roots`
   (else `~/.config/livedocs/clone-roots`): one folder per line, `#` starts a comment, `~/` is your
   home. A listed folder counts if it is a clone, otherwise its direct subfolders that are clones
@@ -114,10 +116,13 @@ from the copy already on your machine, without publishing anything and without y
   `https://`, `ssh://` and `git@github.com:` URLs on `github.com` match. Without that file no
   clone is looked for.
 - git is run on a clone only to read `HEAD` and how far `origin`'s tracking branch is ahead,
-  without your global or system git config and without fetching anything; a partial clone is
-  not touched by git at all, and an upstream that is not `origin/…` leaves `remote_newer: null`.
+  pointed at that clone's own `.git` (never a repository above it), without your global or system
+  git config and without fetching anything. A partial clone, a clone whose config includes other
+  files, and one whose object store borrows from another (alternates) are not touched by git at
+  all; their version and remote state are unknown, as is an upstream that is not `origin/…`.
 - `fetch_docs` takes `local+plugin://<plugin>@<marketplace>/<path>` or
-  `local+clone://<owner>/<name>/<path>`. The copy is located again on every call; the path must
+  `local+clone://<owner>/<name>/<path>`. The copy is located again on every call, without any
+  network request (whether the repository is readable on the web does not matter here); the path must
   stay inside the copy after symbolic links are resolved, no component may start with `.`
   (`.git`, `.env`, …), and the file that is opened is checked again after opening. Only regular
   files (at most 10,000,000 bytes, UTF-8) and folders are read; a folder returns its entry names,

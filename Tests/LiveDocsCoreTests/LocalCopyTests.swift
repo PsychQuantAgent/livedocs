@@ -135,6 +135,11 @@ final class LocalCopyTests: XCTestCase {
             ("example-org/private-tools", "example-org/private-tools", #"".""#, true),
             ("example-org/private-tools", "example-org/private-tools", #""plugins/tools""#, false),
             ("example-org/private-tools", "example-org/private-tools", #""../tools""#, false),
+            ("example-org/private-tools", "example-org/market", #"{"source": "github"}"#, false),
+            ("example-org/private-tools", "example-org/market",
+             #"{"source": "npm", "url": "https://github.com/example-org/private-tools"}"#, false),
+            ("example-org/private-tools", "example-org/market",
+             #"{"source": "git-subdir", "url": "https://github.com/example-org/private-tools.git", "path": "plugin"}"#, true),
         ]
         for (looked, marketRepo, source, found) in rows {
             let f = try LocalCopyFixture()
@@ -188,6 +193,34 @@ final class LocalCopyTests: XCTestCase {
                                                          fx.claudeDir + "/plugins/cache/market-a/p1/0.1.0"],
                               version: "0.1.0")
         XCTAssertEqual(fx.locator().copies(ofRepo: target).map(\.copy), ["p1@market-a"])
+
+        // the marketplace's source is a local directory: no source repository
+        do {
+            let f = try LocalCopyFixture(); defer { f.remove() }
+            let location = f.claudeDir + "/plugins/marketplaces/market-d"
+            try f.write(f.claudeDir + "/plugins/known_marketplaces.json",
+                        #"{"market-d": {"source": {"source": "directory", "path": "/somewhere"}, "installLocation": "\#(location)"}}"#)
+            try f.write(location + "/.claude-plugin/marketplace.json",
+                        #"{"name": "market-d", "plugins": [{"name": "p1", "source": "./plugin"}]}"#)
+            try f.install("p1", "market-d", version: "0.1.0")
+            XCTAssertEqual(f.locator().copies(ofRepo: target), [])
+        }
+        // a space in the plugin part of the key
+        do {
+            let f = try LocalCopyFixture(); defer { f.remove() }
+            try f.marketplace("example-market", repo: "example-org/private-tools", plugins: [("docs plugin", #""./plugin""#, nil)])
+            try f.install("docs plugin", "example-market", version: "0.1.0")
+            XCTAssertEqual(f.locator().copies(ofRepo: target), [])
+        }
+        // a record without a version
+        do {
+            let f = try LocalCopyFixture(); defer { f.remove() }
+            try f.marketplace("market-a", repo: "example-org/private-tools", plugins: [("p1", #""./plugin""#, nil)])
+            let dir = try f.install("p1", "market-a", version: "0.1.0")
+            try f.write(f.claudeDir + "/plugins/installed_plugins.json",
+                        #"{"version": 2, "plugins": {"p1@market-a": [{"scope": "user", "installPath": "\#(dir)"}]}}"#)
+            XCTAssertEqual(f.locator().copies(ofRepo: target), [])
+        }
     }
 
     // spec-example: local-copy-source / clone lookup cases
@@ -288,6 +321,45 @@ final class LocalCopyTests: XCTestCase {
             try f.clone(at: f.home + "/code/private-tools", origin: origin)
             try f.cloneRoots(["~/code"])
             XCTAssertNil(f.locator().clone(ofRepo: target), origin)
+        }
+    }
+
+    // spec-example: local-copy-source / origin values
+    func testOriginValues() throws {
+        let target = repo("example-org/private-tools")
+        let lines: [(String, Bool)] = [
+            ("\turl = \"https://github.com/example-org/private-tools.git\" # main remote", true),
+            ("\turl = https://github.com/example-org/private-\\\ntools", true),
+            ("\turl = https://github.com/example-org/private-toolsx\\b", false),
+        ]
+        for (line, found) in lines {
+            let f = try LocalCopyFixture(); defer { f.remove() }
+            try f.write(f.home + "/code/private-tools/.git/config", "[remote \"origin\"]\n" + line + "\n")
+            try f.cloneRoots(["~/code"])
+            XCTAssertEqual(f.locator().clone(ofRepo: target) != nil, found, line)
+        }
+    }
+
+    // spec-example: local-copy-source / data outside the clone
+    func testDataOutsideTheClone() throws {
+        let origin = "[remote \"origin\"]\n\turl = https://github.com/example-org/private-tools\n"
+        let cases: [(String, String?)] = [
+            (origin + "[include]\n\tpath = ../shared.config\n", nil),
+            (origin + "[includeIf \"gitdir:~/\"]\n\tpath = ../shared.config\n", nil),
+            (origin, "objects/info/alternates"),
+        ]
+        for (config, extra) in cases {
+            let f = try LocalCopyFixture(); defer { f.remove() }
+            let dir = f.home + "/code/private-tools"
+            try f.write(dir + "/.git/config", config)
+            if let extra { try f.write(dir + "/.git/" + extra, "/elsewhere/objects\n") }
+            try f.cloneRoots(["~/code"])
+            let git = CountingGit()
+            let copy = f.locator(git: git).copies(ofRepo: repo("example-org/private-tools")).first
+            XCTAssertEqual(copy?.kind, .clone, config)
+            XCTAssertNil(copy?.version, config)
+            XCTAssertNil(copy?.remoteNewer, config)
+            XCTAssertEqual(git.calls, 0, config)
         }
     }
 
@@ -433,6 +505,12 @@ final class LocalCopyTests: XCTestCase {
         }
         XCTAssertNotNil(box.error, "a named pipe must be refused")
 
+        // a name whose first byte is `.` followed by a combining mark (one Swift Character)
+        let dotted = ".\u{301}env"
+        try fx.write(root + "/references/" + dotted, "TOKEN=x\n")
+        XCTAssertThrowsError(try read("references/" + dotted))
+        XCTAssertFalse(try read("references/").contains("env"))
+
         // not UTF-8
         FileManager.default.createFile(atPath: root + "/image.png", contents: Data([0x89, 0x50, 0xFF, 0xFE, 0x00]))
         XCTAssertThrowsError(try read("image.png")) { error in
@@ -451,6 +529,36 @@ final class LocalCopyTests: XCTestCase {
                                                       locator: loc, maxBytes: 200_000))
         XCTAssertThrowsError(try LocalCopyReader.read(address: "local+clone://example-org/private-tools/.git/config",
                                                       locator: loc, maxBytes: 200_000))
+    }
+
+    // spec-example: local-copy-source / replaced between check and open
+    func testReplacedBetweenCheckAndOpen() throws {
+        let root = try readableCopy()
+        try fx.write(fx.base + "/elsewhere/guide.md", "outside text\n")
+        let address = "local+plugin://docs-plugin@example-market/references/guide.md"
+        XCTAssertThrowsError(try LocalCopyReader.read(address: address, locator: fx.locator(), maxBytes: 200_000,
+                                                      afterResolving: { _ in
+            try FileManager.default.moveItem(atPath: root + "/references", toPath: root + "/references-old")
+            try FileManager.default.createSymbolicLink(atPath: root + "/references", withDestinationPath: self.fx.base + "/elsewhere")
+        })) { error in
+            XCTAssertEqual(error as? LocalCopyError, .outsideRoot(address))
+        }
+    }
+
+    // spec-example: local-copy-source / truncated local content
+    func testTruncatedLocalContent() throws {
+        let root = try readableCopy()
+        try fx.write(root + "/references/accents.md", "éééé")
+        let text = try LocalCopyReader.read(address: "local+plugin://docs-plugin@example-market/references/accents.md",
+                                            locator: fx.locator(), maxBytes: 5)
+        XCTAssertEqual(text, TextSanitize.truncateUTF8("éééé", maxBytes: 5))
+        XCTAssertTrue(text.hasPrefix("éé\n"), text)
+        XCTAssertFalse(text.contains("ééé"), text)
+        // the read itself stops at its limit
+        try fx.write(fx.base + "/hundred.txt", String(repeating: "x", count: 100))
+        let fd = open(fx.base + "/hundred.txt", O_RDONLY)
+        defer { close(fd) }
+        XCTAssertEqual(LocalPath.readAll(fd: fd, limit: 10)?.count, 10)
     }
 
     // spec-example: local-copy-source / listing limit

@@ -28,6 +28,12 @@ enum GitConfig {
         entries.last { $0.section == "remote" && $0.subsection == "origin" && $0.key == "url" }?.value
     }
 
+    /// Whether the configuration includes other files (`[include]` or `[includeIf …]`),
+    /// which git follows and this reader does not.
+    static func hasInclude(_ entries: [Entry]) -> Bool {
+        entries.contains { $0.section == "include" || $0.section == "includeif" }
+    }
+
     /// Whether the clone is a partial clone: a remote marked `promisor` (not explicitly
     /// false) or given a `partialclonefilter`, or `extensions.partialClone` set.
     static func isPartialClone(_ entries: [Entry]) -> Bool {
@@ -141,7 +147,7 @@ enum GitConfig {
                     switch next {
                     case "n": mapped = "\n"
                     case "t": mapped = "\t"
-                    case "b": v += pending; pending = ""; if !v.isEmpty { v.removeLast() }; continue
+                    case "b": mapped = "\u{8}"   // a backspace character, as git reads it
                     case "\\", "\"": mapped = next
                     default: return nil
                     }

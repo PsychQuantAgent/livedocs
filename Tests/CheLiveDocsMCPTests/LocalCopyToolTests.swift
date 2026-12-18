@@ -24,6 +24,16 @@ private final class CountingLocator: LocalCopyLocating, @unchecked Sendable {
     func clone(ofRepo repo: RepoID) -> LocalCopy? { count(); return nil }
 }
 
+/// A locator that answers one installed plugin.
+private struct FixedLocator: LocalCopyLocating {
+    let copy: LocalCopy
+    func copies(ofRepo repo: RepoID) -> [LocalCopy] { [copy] }
+    func installedPlugin(name: String, marketplace: String) -> LocalCopy? {
+        copy.copy == "\(name)@\(marketplace)" ? copy : nil
+    }
+    func clone(ofRepo repo: RepoID) -> LocalCopy? { nil }
+}
+
 final class LocalCopyToolTests: XCTestCase {
 
     private func server(_ locator: CountingLocator) -> CheLiveDocsMCPServer {
@@ -52,6 +62,23 @@ final class LocalCopyToolTests: XCTestCase {
         XCTAssertEqual(locator.lookups, 0)
     }
 
+    // spec-example: local-copy-source / path boundary cases
+    func testLocalReadThroughTheTool() async throws {
+        let raw = (NSTemporaryDirectory() as NSString).appendingPathComponent("livedocs-tool-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(atPath: raw + "/references", withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(atPath: raw) }
+        try "guide text\n".write(toFile: raw + "/references/guide.md", atomically: true, encoding: .utf8)
+        let root = try XCTUnwrap(realpath(raw, nil).map { p -> String in defer { free(p) }; return String(cString: p) })
+        let copy = LocalCopy(kind: .plugin, copy: "docs-plugin@example-market", root: root, version: "0.3.0",
+                             remoteVersion: nil, remoteNewer: nil, asOf: "last marketplace update",
+                             address: "local+plugin://docs-plugin@example-market/")
+        let locator = FixedLocator(copy: copy)
+        let tool = CheLiveDocsMCPServer(engine: DiscoveryEngine(http: NoHTTP(), localCopies: locator), localCopies: locator)
+        let text = try await tool.execute(name: "fetch_docs",
+                                          args: ["url": .string("local+plugin://docs-plugin@example-market/references/guide.md")])
+        XCTAssertEqual(text, "guide text\n")
+    }
+
     // spec-example: local-copy-source / unknown copy
     func testUnknownCopyThroughTheTool() async {
         let address = "local+plugin://missing-plugin@example-market/README.md"
@@ -63,7 +90,7 @@ final class LocalCopyToolTests: XCTestCase {
         }
     }
 
-    // spec-example: local-copy-source / malformed repo argument
+    /// The string check behind the `repo` argument (the Example is covered through the tool above).
     func testMalformedRepoArgument() {
         for bad in ["example-org", "example-org/private-tools/extra", "../private-tools", "example-org/private tools"] {
             XCTAssertThrowsError(try CheLiveDocsMCPServer.parseRepo(bad), bad) { error in

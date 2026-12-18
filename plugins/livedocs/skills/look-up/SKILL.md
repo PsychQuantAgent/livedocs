@@ -80,8 +80,9 @@ upgrade prompt. A bare conceptual question with no consuming project → skip th
     answer to a has-local query.
   - For a **local copy** the "web-latest" signal is the `local` object's `remote_newer` (no web
     request is made for it): `true` → ask the user whether to update the copy (a plugin:
-    `claude plugin update <plugin>@<marketplace>`; a clone: `git -C <local.copy> pull --ff-only`,
-    in the clone's own folder, never the current directory), run it only if they confirm, then
+    `claude plugin update <plugin>@<marketplace>`; a clone: `git -C "<local.copy>" pull --ff-only`,
+    in the clone's own folder, never the current directory, with `local.copy` passed as one argument —
+    quoted in a shell, since a folder name can hold spaces or shell characters), run it only if they confirm, then
     call `resolve_source{repo}` again and answer from the updated copy, citing the version it now
     reports (not the one from before the update); declined or `false` → answer from the copy as is;
     `null` → answer from the copy and say the remote state is unknown.

@@ -37,6 +37,17 @@ final class GitInfoTests: XCTestCase {
         git(["commit", "-q", "-m", name], in: dir)
     }
 
+    // spec-example: local-copy-source / no other repository
+    func testNoOtherRepository() throws {
+        let outer = base + "/outer", inner = base + "/outer/inner"
+        git(["init", "-q", outer])
+        commit(outer, "a.txt")
+        try FileManager.default.createDirectory(atPath: inner + "/.git", withIntermediateDirectories: true)
+        let info = ProcessGitInfo()
+        XCTAssertNil(info.head(of: inner))
+        XCTAssertNil(info.commitsBehindUpstream(of: inner))
+    }
+
     // spec-example: local-copy-source / upstream kinds
     func testUpstreamKinds() {
         let origin = base + "/origin.git", work = base + "/work", behind = base + "/behind", fresh = base + "/fresh"

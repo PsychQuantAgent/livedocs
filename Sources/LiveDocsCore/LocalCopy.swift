@@ -159,19 +159,24 @@ public struct LocalCopyLocator: LocalCopyLocating {
     }
 
     public func clone(ofRepo repo: RepoID) -> LocalCopy? {
-        for dir in cloneCandidates() {
-            guard let text = LocalPath.readRegularFile(dir + "/.git/config", maxBytes: 1_000_000),
+        for (dir, root) in cloneCandidates() {
+            // read through the real path validated when the clone was found, then make
+            // sure the listed path still resolves to it
+            guard let text = LocalPath.readRegularFile(root + "/.git/config", maxBytes: 1_000_000),
                   let config = GitConfig.parse(text), let origin = GitConfig.originURL(config),
                   let found = RepoID.fromGitHubURL(origin), found.sameRepo(as: repo),
-                  let root = LocalPath.real(dir) else { continue }
+                  LocalPath.real(dir) == root else { continue }
             // A clone that is the home directory or contains it is never used: listing
             // `~` must not make the whole home readable.
             if let realHome = LocalPath.real(home), LocalPath.isInside(realHome, root: root) { continue }
-            // A partial clone may fetch missing objects from its remote on any git command:
-            // no git is run for it, and its version and remote state stay unknown.
-            let partial = GitConfig.isPartialClone(config)
-            let behind = partial ? nil : git.commitsBehindUpstream(of: dir)
-            return LocalCopy(kind: .clone, copy: dir, root: root, version: partial ? nil : git.head(of: dir),
+            // git runs only on the clone's own data: not for a partial clone (it may fetch
+            // missing objects), nor when the config includes other files or the object
+            // store borrows from another one. Version and remote state then stay unknown.
+            let ownData = !GitConfig.isPartialClone(config) && !GitConfig.hasInclude(config)
+                && !FileManager.default.fileExists(atPath: root + "/.git/objects/info/alternates")
+                && !FileManager.default.fileExists(atPath: root + "/.git/objects/info/http-alternates")
+            let behind = ownData ? git.commitsBehindUpstream(of: root) : nil
+            return LocalCopy(kind: .clone, copy: dir, root: root, version: ownData ? git.head(of: root) : nil,
                              remoteVersion: nil, remoteNewer: behind.map { $0 > 0 }, asOf: "last fetch",
                              address: "\(LocalCopyReader.cloneScheme)\(repo.owner)/\(repo.name)/")
         }
@@ -198,7 +203,8 @@ public struct LocalCopyLocator: LocalCopyLocating {
         var out: [Installed] = []
         for key in entries.keys.sorted() {
             let parts = key.split(separator: "@", omittingEmptySubsequences: false).map(String.init)
-            guard parts.count == 2, !parts[0].isEmpty, !parts[1].isEmpty,
+            // both parts must be usable in a `local+plugin://` address
+            guard parts.count == 2, RepoID.isValidPart(parts[0]), RepoID.isValidPart(parts[1]),
                   let records = entries[key] as? [[String: Any]] else { continue }
             let (name, market) = (parts[0], parts[1])
             // Several installations in different directories: which one Claude Code uses
@@ -210,12 +216,12 @@ public struct LocalCopyLocator: LocalCopyLocating {
                   // strictly inside: the cache directory itself is no plugin's install directory
                   root != cacheRoot, LocalPath.isInside(root, root: cacheRoot), LocalPath.isDirectory(root),
                   let record = records.first,
+                  let version = record["version"] as? String, !version.isEmpty,
                   let listing = marketplaceEntry(plugin: name, marketplace: market, known: known),
                   let repo = listing.repo else { continue }
-            let version = record["version"] as? String
             let remote = listing.version
             let newer: Bool? = {
-                guard let v = version, let r = remote, let order = DottedVersion.compare(r, v) else { return nil }
+                guard let r = remote, let order = DottedVersion.compare(r, version) else { return nil }
                 return order > 0
             }()
             let copy = LocalCopy(kind: .plugin, copy: key, root: root, version: version, remoteVersion: remote,
@@ -235,22 +241,23 @@ public struct LocalCopyLocator: LocalCopyLocating {
               let manifest = LocalPath.json(location + "/.claude-plugin/marketplace.json") as? [String: Any],
               let plugins = manifest["plugins"] as? [[String: Any]],
               let entry = plugins.first(where: { ($0["name"] as? String) == plugin }) else { return nil }
-        let marketRepo = repoOf(source: market["source"])
+        let marketRepo = repoOf(source: market["source"], urlKinds: ["git"])
         let repo: RepoID?
         if let rel = entry["source"] as? String {
             // only `.` and `./…` are paths inside the marketplace's repository
             repo = (rel == "." || rel.hasPrefix("./")) ? marketRepo : nil
         } else {
-            repo = repoOf(source: entry["source"])
+            repo = repoOf(source: entry["source"], urlKinds: ["url", "git-subdir"])
         }
         return (repo, entry["version"] as? String)
     }
 
-    /// `{"source": "github", "repo": "o/n"}`, or a `git` / `url` source whose URL is on github.com.
-    private func repoOf(source: Any?) -> RepoID? {
-        guard let s = source as? [String: Any] else { return nil }
-        if (s["source"] as? String) == "github", let repo = s["repo"] as? String { return RepoID(parsing: repo) }
-        if let url = s["url"] as? String { return RepoID.fromGitHubURL(url) }
+    /// A source object's repository: `{"source": "github", "repo": "o/n"}`, or a source
+    /// whose kind is one of `urlKinds` with a GitHub `url`. Any other object has none.
+    private func repoOf(source: Any?, urlKinds: Set<String>) -> RepoID? {
+        guard let s = source as? [String: Any], let kind = s["source"] as? String else { return nil }
+        if kind == "github" { return (s["repo"] as? String).flatMap(RepoID.init(parsing:)) }
+        if urlKinds.contains(kind) { return (s["url"] as? String).flatMap(RepoID.fromGitHubURL) }
         return nil
     }
 
@@ -260,9 +267,9 @@ public struct LocalCopyLocator: LocalCopyLocating {
     /// clones (hidden names included) and whose real path is a direct child of the listed
     /// directory's, in file order then name order. A clone has a `.git` directory that is
     /// not a symbolic link. No file → nothing.
-    private func cloneCandidates() -> [String] {
+    private func cloneCandidates() -> [(path: String, real: String)] {
         guard let text = try? String(contentsOfFile: cloneRootsFile, encoding: .utf8) else { return [] }
-        var out: [String] = []
+        var out: [(path: String, real: String)] = []
         for raw in text.split(whereSeparator: \.isNewline) {
             var line = raw.trimmingCharacters(in: .whitespaces)
             if line.isEmpty || line.hasPrefix("#") { continue }
@@ -270,8 +277,8 @@ public struct LocalCopyLocator: LocalCopyLocating {
             guard line.hasPrefix("/") else { continue }
             while line.count > 1 && line.hasSuffix("/") { line.removeLast() }
             guard let listedReal = LocalPath.real(line) else { continue }
-            if LocalPath.isRealDirectory(line + "/.git") {
-                out.append(line)
+            if LocalPath.isRealDirectory(listedReal + "/.git") {
+                out.append((line, listedReal))
                 continue
             }
             let children = (try? FileManager.default.contentsOfDirectory(atPath: line)) ?? []
@@ -280,8 +287,8 @@ public struct LocalCopyLocator: LocalCopyLocating {
                 // a symbolic link in the listed directory never leads to a clone elsewhere
                 guard let childReal = LocalPath.real(dir),
                       (childReal as NSString).deletingLastPathComponent == listedReal,
-                      LocalPath.isRealDirectory(dir + "/.git") else { continue }
-                out.append(dir)
+                      LocalPath.isRealDirectory(childReal + "/.git") else { continue }
+                out.append((dir, childReal))
             }
         }
         return out
@@ -423,6 +430,13 @@ public enum LocalCopyReader {
     /// `maxBytes`) or list the directory the path names. Nothing outside the copy's
     /// root is read.
     public static func read(address: String, locator: LocalCopyLocating, maxBytes: Int) throws -> String {
+        try read(address: address, locator: locator, maxBytes: maxBytes, afterResolving: { _ in })
+    }
+
+    /// `read`, with `afterResolving` run on the resolved path before it is opened: a seam
+    /// for tests that change the file system between the check and the open.
+    static func read(address: String, locator: LocalCopyLocating, maxBytes: Int,
+                     afterResolving: (String) throws -> Void) throws -> String {
         let (copy, path) = try locate(address: address, locator: locator)
         if path.hasPrefix("/") { throw LocalCopyError.outsideRoot(address) }
         // Hidden components (`.git`, `.env`, …) are never read: a clone's `.git/config`
@@ -441,6 +455,7 @@ public enum LocalCopyReader {
 
         // The check and the read concern the same file: open the resolved path without
         // following a link in its last component, then check the path the open file has.
+        try afterResolving(target)
         let fd = LocalPath.openNoFollow(target)
         guard fd >= 0 else {
             throw errno == ELOOP ? LocalCopyError.outsideRoot(address) : LocalCopyError.notFound(address)
@@ -483,7 +498,7 @@ public enum LocalCopyReader {
         while let entry = readdir(dir) {
             var raw = entry.pointee.d_name
             let name = withUnsafeBytes(of: &raw) { String(cString: $0.bindMemory(to: CChar.self).baseAddress!) }
-            if name.hasPrefix(".") { continue }
+            if name.utf8.first == UInt8(ascii: ".") { continue }
             var st = stat()
             let isDir = fstatat(fd, name, &st, AT_SYMLINK_NOFOLLOW) == 0 && (st.st_mode & S_IFMT) == S_IFDIR
             names.append(isDir ? name + "/" : name)
@@ -491,9 +506,11 @@ public enum LocalCopyReader {
         return names.sorted()
     }
 
-    /// Whether any `/`-separated component starts with `.` (`.` and `..` included).
+    /// Whether any `/`-separated component has `.` as its first byte (`.` and `..`
+    /// included). Bytes, not Swift characters: `.` followed by a combining mark is one
+    /// Character that does not start with ".", yet the file name starts with a dot.
     static func hasHiddenComponent(_ path: String) -> Bool {
-        path.split(separator: "/").contains { $0.hasPrefix(".") }
+        path.utf8.split(separator: UInt8(ascii: "/")).contains { $0.first == UInt8(ascii: ".") }
     }
 
     /// The copy an address names and the path after its prefix.

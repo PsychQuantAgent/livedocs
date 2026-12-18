@@ -213,7 +213,7 @@ A `localCopy` source SHALL report, beside the fields every source has, which cop
 
 - **GIVEN** a file in the copy holding `éééé` (8 bytes in UTF-8)
 - **WHEN** `fetch_docs` reads it with `max_bytes` = 5
-- **THEN** the result is `éé`
+- **THEN** the result is `éé` followed by the same truncation note fetched web content gets, and holds no part of a third `é`
 
 ### Requirement: The look-up skill routes private repository documentation to local copies
 
