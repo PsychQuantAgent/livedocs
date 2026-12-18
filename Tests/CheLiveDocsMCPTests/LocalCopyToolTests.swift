@@ -24,6 +24,21 @@ private final class CountingLocator: LocalCopyLocating, @unchecked Sendable {
     func clone(ofRepo repo: RepoID) -> LocalCopy? { count(); return nil }
 }
 
+/// Counts every request and answers 404.
+private final class CountingHTTP: HTTPClient, @unchecked Sendable {
+    private let lock = NSLock()
+    private var _count = 0
+    var count: Int { lock.lock(); defer { lock.unlock() }; return _count }
+    func get(_ url: String, headers: [String: String]) async throws -> LiveDocsCore.HTTPResponse {
+        lock.lock(); _count += 1; lock.unlock()
+        return LiveDocsCore.HTTPResponse(status: 404, contentType: "text/html", body: Data("nf".utf8))
+    }
+    func post(_ url: String, body: Data, headers: [String: String]) async throws -> LiveDocsCore.HTTPResponse {
+        lock.lock(); _count += 1; lock.unlock()
+        return LiveDocsCore.HTTPResponse(status: 404, contentType: "text/html", body: Data("nf".utf8))
+    }
+}
+
 /// A locator that answers one installed plugin.
 private struct FixedLocator: LocalCopyLocating {
     let copy: LocalCopy
@@ -73,10 +88,12 @@ final class LocalCopyToolTests: XCTestCase {
                              remoteVersion: nil, remoteNewer: nil, asOf: "last marketplace update",
                              address: "local+plugin://docs-plugin@example-market/")
         let locator = FixedLocator(copy: copy)
-        let tool = CheLiveDocsMCPServer(engine: DiscoveryEngine(http: NoHTTP(), localCopies: locator), localCopies: locator)
+        let http = CountingHTTP()
+        let tool = CheLiveDocsMCPServer(engine: DiscoveryEngine(http: http, localCopies: locator), localCopies: locator)
         let text = try await tool.execute(name: "fetch_docs",
                                           args: ["url": .string("local+plugin://docs-plugin@example-market/references/guide.md")])
         XCTAssertEqual(text, "guide text\n")
+        XCTAssertEqual(http.count, 0, "reading a local copy makes no network request")
     }
 
     // spec-example: local-copy-source / unknown copy

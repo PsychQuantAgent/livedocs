@@ -25,6 +25,8 @@ The system SHALL find installed plugins of a repository only from records alread
 | `example-org/private-tools` | `example-org/market` | `{"source": "github"}` | no |
 | `example-org/private-tools` | `example-org/market` | `{"source": "npm", "url": "https://github.com/example-org/private-tools"}` | no |
 | `example-org/private-tools` | `example-org/market` | `{"source": "git-subdir", "url": "https://github.com/example-org/private-tools.git", "path": "plugin"}` | yes |
+| `example-org/private-tools` | `example-org/market` | `{"source": "url", "url": "https://github.com/example-org/private-tools.git"}` | yes |
+| `example-org/private-tools` | `{"source": "git", "url": "https://github.com/example-org/private-tools.git"}` (the marketplace's source) | `./plugin` | yes |
 
 ##### Example: unreadable records yield no copy
 
@@ -91,7 +93,7 @@ When no installed plugin of the repository is found, the system SHALL look for g
 
 ### Requirement: A local-copy source states which copy it is and the remote as of the last sync
 
-A `localCopy` source SHALL report, beside the fields every source has, which copy it is and its version, and the remote's state as of the last sync, determined from local data only and without network access. For an installed plugin: the copy is `<plugin>@<marketplace>`, its version is the installed version, the remote version is the version the marketplace's local plugin list gives for that plugin, and the remote is newer when that version is greater when compared as dot-separated numbers. For a clone: the copy is the clone directory, its version is the commit `HEAD` names, and the remote is newer when the upstream of the checked-out branch is a remote-tracking branch of `origin` (a ref under `refs/remotes/origin/`) and `git rev-list --count HEAD..@{upstream}` reports more than zero. Git SHALL be run only on data of the clone itself: with the clone's own `.git` directory named explicitly so that no other repository is found, without fetching missing objects, and without the user's global or system git configuration. Git SHALL NOT be run at all for a partial clone (a clone whose configuration sets `promisor` on a remote or names `extensions.partialClone`), for a clone whose configuration contains an `include` or `includeIf` section, or for a clone whose object store lists alternates (`.git/objects/info/alternates`); the version and remote state of such a clone are unknown. When the remote state cannot be determined (no marketplace version, no upstream, an upstream that is not a remote-tracking branch of `origin`, a partial clone, a clone with an `include` or alternates, a `.git` that is not a repository, a version that is not dot-separated numbers), the source SHALL report it as unknown rather than as not newer. The `fidelity` of a `localCopy` source SHALL be `high`.
+A `localCopy` source SHALL report, beside the fields every source has, which copy it is and its version, and the remote's state as of the last sync, determined from local data only and without network access. For an installed plugin: the copy is `<plugin>@<marketplace>`, its version is the installed version, the remote version is the version the marketplace's local plugin list gives for that plugin, and the remote is newer when that version is greater when compared as dot-separated numbers. For a clone: the copy is the clone directory, its version is the commit `HEAD` names, and the remote is newer when the upstream of the checked-out branch is a remote-tracking branch of `origin` (a ref under `refs/remotes/origin/`) and `git rev-list --count HEAD..@{upstream}` reports more than zero. Git SHALL be run only on data of the clone itself: with the clone's own `.git` directory named explicitly so that no other repository is found, without fetching missing objects, and without the user's global or system git configuration. Git SHALL NOT be run at all for a partial clone (a clone whose configuration sets `promisor` on a remote or names `extensions.partialClone`), for a clone whose configuration contains an `include` or `includeIf` section, for a clone whose object store lists alternates (`.git/objects/info/alternates`), or for a clone whose `.git` holds a `commondir` file (which points git at another repository's data); the version and remote state of such a clone are unknown. When the remote state cannot be determined (no marketplace version, no upstream, an upstream that is not a remote-tracking branch of `origin`, a partial clone, a clone with an `include`, alternates or `commondir`, a `.git` that is not a repository, a version that is not dot-separated numbers), the source SHALL report it as unknown rather than as not newer. The `fidelity` of a `localCopy` source SHALL be `high`.
 
 #### Scenario: An installed plugin behind its marketplace
 
@@ -138,12 +140,13 @@ A `localCopy` source SHALL report, beside the fields every source has, which cop
 | its `.git/config` has `[include]` with `path = ../shared.config` | unknown | no |
 | its `.git/config` has `[includeIf "gitdir:~/"]` with `path = ../shared.config` | unknown | no |
 | `.git/objects/info/alternates` exists | unknown | no |
+| `.git/commondir` exists | unknown | no |
 
 ##### Example: no other repository
 
 - **GIVEN** a git repository with a commit, and inside it a directory whose `.git` is an empty directory
 - **WHEN** the commit `HEAD` names and the upstream count are read for that inner directory
-- **THEN** both are unknown, not the outer repository's
+- **THEN** both are unknown, not the outer repository's (whose branch is two commits behind its `origin`)
 
 ### Requirement: fetch_docs reads a local copy only inside its root
 

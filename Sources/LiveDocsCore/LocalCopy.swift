@@ -170,11 +170,13 @@ public struct LocalCopyLocator: LocalCopyLocating {
             // `~` must not make the whole home readable.
             if let realHome = LocalPath.real(home), LocalPath.isInside(realHome, root: root) { continue }
             // git runs only on the clone's own data: not for a partial clone (it may fetch
-            // missing objects), nor when the config includes other files or the object
-            // store borrows from another one. Version and remote state then stay unknown.
+            // missing objects), nor when the config includes other files, the object store
+            // borrows from another one, or `commondir` points at another repository's data.
+            // Version and remote state then stay unknown.
             let ownData = !GitConfig.isPartialClone(config) && !GitConfig.hasInclude(config)
                 && !FileManager.default.fileExists(atPath: root + "/.git/objects/info/alternates")
                 && !FileManager.default.fileExists(atPath: root + "/.git/objects/info/http-alternates")
+                && !FileManager.default.fileExists(atPath: root + "/.git/commondir")
             let behind = ownData ? git.commitsBehindUpstream(of: root) : nil
             return LocalCopy(kind: .clone, copy: dir, root: root, version: ownData ? git.head(of: root) : nil,
                              remoteVersion: nil, remoteNewer: behind.map { $0 > 0 }, asOf: "last fetch",

@@ -140,6 +140,8 @@ final class LocalCopyTests: XCTestCase {
              #"{"source": "npm", "url": "https://github.com/example-org/private-tools"}"#, false),
             ("example-org/private-tools", "example-org/market",
              #"{"source": "git-subdir", "url": "https://github.com/example-org/private-tools.git", "path": "plugin"}"#, true),
+            ("example-org/private-tools", "example-org/market",
+             #"{"source": "url", "url": "https://github.com/example-org/private-tools.git"}"#, true),
         ]
         for (looked, marketRepo, source, found) in rows {
             let f = try LocalCopyFixture()
@@ -193,6 +195,18 @@ final class LocalCopyTests: XCTestCase {
                                                          fx.claudeDir + "/plugins/cache/market-a/p1/0.1.0"],
                               version: "0.1.0")
         XCTAssertEqual(fx.locator().copies(ofRepo: target).map(\.copy), ["p1@market-a"])
+
+        // a `git` marketplace source with a GitHub url names the marketplace's repository
+        do {
+            let f = try LocalCopyFixture(); defer { f.remove() }
+            let location = f.claudeDir + "/plugins/marketplaces/market-g"
+            try f.write(f.claudeDir + "/plugins/known_marketplaces.json",
+                        #"{"market-g": {"source": {"source": "git", "url": "https://github.com/example-org/private-tools.git"}, "installLocation": "\#(location)"}}"#)
+            try f.write(location + "/.claude-plugin/marketplace.json",
+                        #"{"name": "market-g", "plugins": [{"name": "p1", "source": "./plugin"}]}"#)
+            try f.install("p1", "market-g", version: "0.1.0")
+            XCTAssertEqual(f.locator().copies(ofRepo: target).map(\.copy), ["p1@market-g"])
+        }
 
         // the marketplace's source is a local directory: no source repository
         do {
@@ -347,6 +361,7 @@ final class LocalCopyTests: XCTestCase {
             (origin + "[include]\n\tpath = ../shared.config\n", nil),
             (origin + "[includeIf \"gitdir:~/\"]\n\tpath = ../shared.config\n", nil),
             (origin, "objects/info/alternates"),
+            (origin, "commondir"),
         ]
         for (config, extra) in cases {
             let f = try LocalCopyFixture(); defer { f.remove() }

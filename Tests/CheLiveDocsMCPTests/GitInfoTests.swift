@@ -39,9 +39,18 @@ final class GitInfoTests: XCTestCase {
 
     // spec-example: local-copy-source / no other repository
     func testNoOtherRepository() throws {
-        let outer = base + "/outer", inner = base + "/outer/inner"
-        git(["init", "-q", outer])
-        commit(outer, "a.txt")
+        // the outer repository's branch is two commits behind its origin, so the outer
+        // answers are a commit and 2: an inner reading that leaks shows up in both
+        let origin = base + "/origin.git", work = base + "/work", outer = base + "/outer", inner = base + "/outer/inner"
+        git(["init", "-q", "--bare", origin])
+        git(["clone", "-q", origin, work])
+        commit(work, "a.txt")
+        git(["push", "-q", "-u", "origin", "main"], in: work)
+        git(["clone", "-q", origin, outer])
+        commit(work, "b.txt"); commit(work, "c.txt")
+        git(["push", "-q", "origin", "main"], in: work)
+        git(["fetch", "-q"], in: outer)
+        XCTAssertEqual(ProcessGitInfo().commitsBehindUpstream(of: outer), 2)
         try FileManager.default.createDirectory(atPath: inner + "/.git", withIntermediateDirectories: true)
         let info = ProcessGitInfo()
         XCTAssertNil(info.head(of: inner))
