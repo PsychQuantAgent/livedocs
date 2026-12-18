@@ -601,6 +601,38 @@ final class LocalCopyTests: XCTestCase {
         XCTAssertEqual(fx.locator().clone(ofRepo: repo("example-org/private-tools"))?.copy, fx.home + "/code/private-tools")
     }
 
+    // spec-example: local-copy-source / clone order
+    func testCloneOrderByBytes() throws {
+        // made through mkdir so that the names keep exactly these bytes; as Swift strings `äa`
+        // sorts first, by bytes `a` + U+0308 + `x` does
+        let code = fx.home + "/code"
+        try FileManager.default.createDirectory(atPath: code, withIntermediateDirectories: true)
+        for name in ["\u{E4}a", "a\u{308}x"] {
+            XCTAssertEqual(mkdir(code + "/" + name, 0o755), 0)
+            XCTAssertEqual(mkdir(code + "/" + name + "/.git", 0o755), 0)
+            let fd = open(code + "/" + name + "/.git/config", O_CREAT | O_WRONLY, 0o644)
+            XCTAssertGreaterThanOrEqual(fd, 0)
+            let text = Array("[remote \"origin\"]\n\turl = https://github.com/example-org/private-tools\n".utf8)
+            XCTAssertEqual(write(fd, text, text.count), text.count)
+            close(fd)
+        }
+        try fx.cloneRoots(["~/code"])
+        let found = fx.locator().clone(ofRepo: repo("example-org/private-tools"))?.copy
+        XCTAssertEqual(found.map { Array($0.utf8) }, Array((code + "/a\u{308}x").utf8))
+    }
+
+    // spec-example: local-copy-source / home that cannot be placed
+    func testHomeThatCannotBePlaced() throws {
+        try fx.clone(at: fx.base + "/roots/private-tools", origin: "https://github.com/example-org/private-tools")
+        try fx.cloneRoots([fx.base + "/roots"])
+        let target = repo("example-org/private-tools")
+        XCTAssertNotNil(LocalCopyLocator(claudeDir: fx.claudeDir, cloneRootsFile: fx.cloneRootsFile, home: fx.home,
+                                         git: FakeGit()).clone(ofRepo: target))
+        // the part before the NUL names nothing, so a call that cut the path there would see no home
+        XCTAssertNil(LocalCopyLocator(claudeDir: fx.claudeDir, cloneRootsFile: fx.cloneRootsFile,
+                                      home: fx.base + "/missing-home\u{0}x", git: FakeGit()).clone(ofRepo: target))
+    }
+
     // spec-example: local-copy-source / data outside the clone
     func testDataOutsideTheClone() throws {
         let origin = "[remote \"origin\"]\n\turl = https://github.com/example-org/private-tools\n"
@@ -618,6 +650,7 @@ final class LocalCopyTests: XCTestCase {
             (origin, "objects/info/http-alternates"),
             (origin, "unreadable file"),
             (origin + "[remote.x \"origin\"]\n\tpromisor = true\n", nil),
+            (origin + "[extensions]\n\tpartialClone = origin\n", nil),
         ]
         for (config, extra) in cases {
             let f = try LocalCopyFixture(); defer { f.remove() }
@@ -958,6 +991,21 @@ final class LocalCopyTests: XCTestCase {
         XCTAssertEqual(try LocalCopyReader.read(address: address, locator: fx.locator(), maxBytes: 200_000,
                                                 afterResolving: { _ in }, resolve: LocalPath.real,
                                                 openedPath: LocalPath.path(ofOpenFile:)), "guide text\n")
+    }
+
+    // spec-example: local-copy-source / listing in byte order
+    func testListingInByteOrder() throws {
+        let root = try readableCopy()
+        XCTAssertEqual(mkdir(root + "/order", 0o755), 0)
+        for name in ["\u{E4}a.md", "a\u{308}x.md"] {
+            let fd = open(root + "/order/" + name, O_CREAT | O_WRONLY, 0o644)
+            XCTAssertGreaterThanOrEqual(fd, 0)
+            close(fd)
+        }
+        let text = try LocalCopyReader.read(address: "local+plugin://docs-plugin@example-market/order/",
+                                            locator: fx.locator(), maxBytes: 200_000)
+        // compared as bytes: as Swift strings the two orders could compare equal
+        XCTAssertEqual(Array(text.utf8), Array("a\u{308}x.md\n\u{E4}a.md".utf8))
     }
 
     // spec-example: local-copy-source / listing that fails partway

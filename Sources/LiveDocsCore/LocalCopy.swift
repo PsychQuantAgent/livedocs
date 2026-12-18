@@ -186,7 +186,10 @@ public struct LocalCopyLocator: LocalCopyLocating {
                   let again = LocalPath.real(dir), LocalPath.same(again, root) else { continue }
             // A clone that is the home directory or contains it is never used: listing
             // `~` must not make the whole home readable.
-            // (a home that exists but whose real path cannot be told is treated as possibly inside)
+            // A home whose path holds a NUL names nothing a system call can see: no clone is
+            // used, and the path reaches no file-system call. A home that exists but whose
+            // real path cannot be told is treated as possibly inside.
+            if LocalPath.hasNUL(home) { continue }
             let realHome = LocalPath.real(home)
             if realHome == nil && FileManager.default.fileExists(atPath: home) { continue }
             if let realHome, LocalPath.isInside(realHome, root: root) { continue }
@@ -324,7 +327,7 @@ public struct LocalCopyLocator: LocalCopyLocating {
                 continue
             }
             let children = (try? FileManager.default.contentsOfDirectory(atPath: line)) ?? []
-            for child in children.sorted() {
+            for child in LocalPath.byteSorted(children) {
                 let dir = line + "/" + child
                 // a symbolic link in the listed directory never leads to a clone elsewhere
                 guard let childReal = LocalPath.real(dir),
@@ -376,6 +379,12 @@ enum LocalPath {
 
     static func string(fromCString p: UnsafePointer<CChar>) -> String? {
         string(fromPathBytes: Array(UnsafeBufferPointer(start: p, count: strlen(p))).map { UInt8(bitPattern: $0) })
+    }
+
+    /// Names in the order of their UTF-8 bytes. Compared as Swift strings, two spellings of
+    /// one name (precomposed and decomposed) are equal and other names order differently.
+    static func byteSorted(_ names: [String]) -> [String] {
+        names.sorted { $0.utf8.lexicographicallyPrecedes($1.utf8) }
     }
 
     /// A NUL would end the path early in every system call: such a path names nothing.
@@ -646,7 +655,7 @@ public enum LocalCopyReader {
             guard fstatat(fd, name, &st, AT_SYMLINK_NOFOLLOW) == 0 else { names.append("\u{0}"); continue }
             names.append((st.st_mode & S_IFMT) == S_IFDIR ? name + "/" : name)
         }
-        return names.sorted()
+        return LocalPath.byteSorted(names)
     }
 
     /// Whether any `/`-separated component has `.` as its first byte (`.` and `..`

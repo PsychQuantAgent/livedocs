@@ -49,6 +49,10 @@ struct ProcessGitInfo: GitInfoReading {
         let args = ["-c", "core.fsmonitor=false", "-c", "core.hooksPath=/dev/null", "-C", directory] + arguments
         let r = ProcessRunner.run(executable: exe, arguments: args, timeout: 5, environment: Self.environment(for: directory))
         guard r.launched, !r.timedOut, r.exitCode == 0 else { return nil }
-        return r.stdout.trimmingCharacters(in: .whitespacesAndNewlines)
+        // only the line feed git ends its output with: a ref name may end in a character
+        // Unicode counts as a blank (U+00A0), which trimming whitespace would cut off
+        var out = r.stdout
+        if out.unicodeScalars.last == "\n" { out.unicodeScalars.removeLast() }
+        return out
     }
 }

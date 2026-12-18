@@ -98,6 +98,23 @@ final class GitInfoTests: XCTestCase {
         XCTAssertEqual(ProcessGitInfo().head(of: repoDir), head)
     }
 
+    // spec-example: local-copy-source / upstream kinds
+    func testUpstreamOfABranchEndingInABlank() {
+        let origin = base + "/nb-origin.git", work = base + "/nb-work", behind = base + "/nb-behind"
+        git(["init", "-q", "--bare", origin])
+        git(["clone", "-q", origin, work])
+        commit(work, "a.txt")
+        git(["push", "-q", "-u", "origin", "main"], in: work)
+        git(["clone", "-q", origin, behind])
+        commit(work, "b.txt"); commit(work, "c.txt")
+        git(["push", "-q", "origin", "main"], in: work)
+        git(["fetch", "-q"], in: behind)
+        // a branch whose name ends in U+00A0, and no branch named `feature`
+        git(["checkout", "-q", "-b", "feature\u{A0}"], in: behind)
+        git(["branch", "-q", "--set-upstream-to=origin/main"], in: behind)
+        XCTAssertEqual(ProcessGitInfo().commitsBehindUpstream(of: behind), 2)
+    }
+
     // spec-example: local-copy-source / no other repository
     func testNoOtherRepository() throws {
         // the outer repository's branch is two commits behind its origin, so the outer
