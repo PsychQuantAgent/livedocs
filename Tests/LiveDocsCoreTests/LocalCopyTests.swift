@@ -143,6 +143,8 @@ final class LocalCopyTests: XCTestCase {
              #"{"source": "git-subdir", "url": "https://github.com/example-org/private-tools.git", "path": "plugin"}"#, true),
             ("example-org/private-tools", "example-org/market",
              #"{"source": "url", "url": "https://github.com/example-org/private-tools.git"}"#, true),
+            ("example-org/private-tools", "example-org/market",
+             #"{"source": "url", "url": " https://github.com/example-org/private-tools.git"}"#, false),
         ]
         for (looked, marketRepo, source, found) in rows {
             let f = try LocalCopyFixture()

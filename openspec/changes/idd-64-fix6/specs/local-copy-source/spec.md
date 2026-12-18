@@ -26,6 +26,7 @@ The system SHALL find installed plugins of a repository only from records alread
 | `example-org/private-tools` | `example-org/market` | `{"source": "npm", "url": "https://github.com/example-org/private-tools"}` | no |
 | `example-org/private-tools` | `example-org/market` | `{"source": "git-subdir", "url": "https://github.com/example-org/private-tools.git", "path": "plugin"}` | yes |
 | `example-org/private-tools` | `example-org/market` | `{"source": "url", "url": "https://github.com/example-org/private-tools.git"}` | yes |
+| `example-org/private-tools` | `example-org/market` | `{"source": "url", "url": " https://github.com/example-org/private-tools.git"}` (a leading space) | no |
 | `example-org/private-tools` | `{"source": "git", "url": "https://github.com/example-org/private-tools.git"}` (the marketplace's source) | `./plugin` | yes |
 
 ##### Example: unreadable records yield no copy
