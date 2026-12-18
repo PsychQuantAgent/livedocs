@@ -18,10 +18,18 @@ enum GitConfig {
     }
 
     /// Every entry in file order, or nil when the text is not valid git configuration.
-    static func parse(_ text: String) -> [Entry]? {
-        var scalars = Array(text.replacingOccurrences(of: "\r\n", with: "\n").unicodeScalars)
-        if scalars.first == "\u{FEFF}" { scalars.removeFirst() }   // a byte order mark, as git allows
-        var p = Parser(scalars)
+    static func parse(_ text: String) -> [Entry]? { parse(bytes: Array(text.utf8)) }
+
+    /// As git reads a config: bytes, not text. Each byte stands for itself (bytes outside
+    /// ASCII, in a comment written in another encoding for one, do not make the file
+    /// invalid); a leading UTF-8 byte order mark is skipped and CR LF read as LF.
+    static func parse(bytes input: [UInt8]) -> [Entry]? {
+        var bytes = input
+        if bytes.starts(with: [0xEF, 0xBB, 0xBF]) { bytes.removeFirst(3) }
+        var lf: [UInt8] = []
+        lf.reserveCapacity(bytes.count)
+        for (i, b) in bytes.enumerated() where !(b == 0x0D && i + 1 < bytes.count && bytes[i + 1] == 0x0A) { lf.append(b) }
+        var p = Parser(lf.map { Unicode.Scalar($0) })
         return p.parse()
     }
 

@@ -57,7 +57,6 @@ public struct RepoID: Sendable, Equatable, CustomStringConvertible {
         } else {
             return nil
         }
-        while rest.hasSuffix("/") { rest = rest.dropLast() }
         if rest.lowercased().hasSuffix(".git") { rest = rest.dropLast(4) }
         return RepoID(parsing: String(rest))
     }
@@ -175,8 +174,8 @@ public struct LocalCopyLocator: LocalCopyLocating {
         for (dir, root) in cloneCandidates() {
             // read through the real path validated when the clone was found, then make
             // sure the listed path still resolves to it
-            guard let text = LocalPath.readRegularFile(root + "/.git/config", maxBytes: 1_000_000),
-                  let config = GitConfig.parse(text), let origin = GitConfig.originURL(config),
+            guard let bytes = LocalPath.readRegularFileBytes(root + "/.git/config", maxBytes: 1_000_000),
+                  let config = GitConfig.parse(bytes: bytes), let origin = GitConfig.originURL(config),
                   let found = RepoID.fromGitHubURL(origin), found.sameRepo(as: repo),
                   let again = LocalPath.real(dir), LocalPath.same(again, root) else { continue }
             // A clone that is the home directory or contains it is never used: listing
@@ -270,7 +269,7 @@ public struct LocalCopyLocator: LocalCopyLocating {
         let repo: RepoID?
         if let rel = entry["source"] as? String {
             // only `.` and `./…` are paths inside the marketplace's repository
-            repo = (rel == "." || rel.hasPrefix("./")) ? marketRepo : nil
+            repo = (rel == "." || rel.utf8.starts(with: "./".utf8)) ? marketRepo : nil   // by bytes
         } else {
             repo = repoOf(source: entry["source"], urlKinds: ["url", "git-subdir"])
         }
@@ -467,13 +466,19 @@ enum LocalPath {
     /// The text of a regular file of at most `maxBytes`, opened without following a
     /// symbolic link in its last component; nil for anything else.
     static func readRegularFile(_ path: String, maxBytes: Int) -> String? {
+        readRegularFileBytes(path, maxBytes: maxBytes).flatMap { String(bytes: $0, encoding: .utf8) }
+    }
+
+    /// The bytes of a regular file of at most `maxBytes`, opened without following a
+    /// symbolic link in its last component; nil for anything else.
+    static func readRegularFileBytes(_ path: String, maxBytes: Int) -> [UInt8]? {
         let fd = openNoFollow(path)
         guard fd >= 0 else { return nil }
         defer { close(fd) }
         var st = stat()
         guard fstat(fd, &st) == 0, (st.st_mode & S_IFMT) == S_IFREG,
               let data = readAll(fd: fd, limit: maxBytes + 1), data.count <= maxBytes else { return nil }
-        return String(data: data, encoding: .utf8)
+        return [UInt8](data)
     }
 }
 
@@ -521,8 +526,12 @@ public enum LocalCopyReader {
 
     /// `read`, with `afterResolving` run on the resolved path before it is opened: a seam
     /// for tests that change the file system between the check and the open.
+    /// `resolve` and `openedPath` are the two places a path comes back from the system and
+    /// is decoded; tests inject a decoder that fails to see the request refused.
     static func read(address: String, locator: LocalCopyLocating, maxBytes: Int,
-                     afterResolving: (String) throws -> Void) throws -> String {
+                     afterResolving: (String) throws -> Void,
+                     resolve: (String) -> String? = LocalPath.real,
+                     openedPath: (Int32) -> String? = LocalPath.path(ofOpenFile:)) throws -> String {
         // a NUL is refused before any copy is looked up
         if LocalPath.hasNUL(address) { throw LocalCopyError.malformedAddress(address) }
         let (copy, path) = try locate(address: address, locator: locator)
@@ -531,7 +540,7 @@ public enum LocalCopyReader {
         // can hold credentials in a remote URL.
         if hasHiddenComponent(path) { throw LocalCopyError.hiddenPath(address) }
         let joined = path.isEmpty ? copy.root : copy.root + "/" + path
-        guard let target = LocalPath.real(joined) else {
+        guard let target = resolve(joined) else {
             // A path that does not resolve may still name something outside (a dangling
             // link, `..`): call it outside when its lexical form leaves the root.
             let standardized = (joined as NSString).standardizingPath
@@ -549,7 +558,7 @@ public enum LocalCopyReader {
             throw errno == ELOOP ? LocalCopyError.outsideRoot(address) : LocalCopyError.notFound(address)
         }
         defer { close(fd) }
-        guard let opened = LocalPath.path(ofOpenFile: fd), LocalPath.isInside(opened, root: copy.root) else {
+        guard let opened = openedPath(fd), LocalPath.isInside(opened, root: copy.root) else {
             throw LocalCopyError.outsideRoot(address)
         }
         if hasHiddenComponent(LocalPath.relative(opened, root: copy.root)) { throw LocalCopyError.hiddenPath(address) }

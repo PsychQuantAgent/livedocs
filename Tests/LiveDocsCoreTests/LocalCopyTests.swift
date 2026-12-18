@@ -147,6 +147,7 @@ final class LocalCopyTests: XCTestCase {
             ("example-org/private-tools", "example-org/private-tools", #"".""#, true),
             ("example-org/private-tools", "example-org/private-tools", #""plugins/tools""#, false),
             ("example-org/private-tools", "example-org/private-tools", #""../tools""#, false),
+            ("example-org/private-tools", "example-org/private-tools", "\"./\u{301}plugin\"", true),
             ("example-org/private-tools", "example-org/market", #"{"source": "github"}"#, false),
             ("example-org/private-tools", "example-org/market",
              #"{"source": "npm", "url": "https://github.com/example-org/private-tools"}"#, false),
@@ -486,7 +487,8 @@ final class LocalCopyTests: XCTestCase {
         // other schemes and hosts, and a port that is not digits
         for origin in ["git://github.com/example-org/private-tools.git",
                        "https://github.com.example.net/example-org/private-tools",
-                       "https://github.com:x/example-org/private-tools"] {
+                       "https://github.com:x/example-org/private-tools",
+                       "https://github.com/example-org/private-tools/"] {
             let f = try LocalCopyFixture(); defer { f.remove() }
             try f.clone(at: f.home + "/code/private-tools", origin: origin)
             try f.cloneRoots(["~/code"])
@@ -582,6 +584,17 @@ final class LocalCopyTests: XCTestCase {
         XCTAssertFalse(LocalPath.isInside(decomposed + "/guide.md", root: composed))
         XCTAssertFalse(LocalPath.isInside(decomposed, root: composed))
         XCTAssertTrue(LocalPath.isInside(composed + "/guide.md", root: composed))
+    }
+
+    // spec-example: local-copy-source / origin values
+    func testCommentBytesOutsideUTF8() throws {
+        // git reads its config as bytes: a Latin-1 comment does not spoil a valid origin
+        let config = Data("[remote \"origin\"]\n\turl = https://github.com/example-org/private-tools\n# caf".utf8)
+            + Data([0xE9]) + Data("\n".utf8)
+        try FileManager.default.createDirectory(atPath: fx.home + "/code/private-tools/.git", withIntermediateDirectories: true)
+        try config.write(to: URL(fileURLWithPath: fx.home + "/code/private-tools/.git/config"))
+        try fx.cloneRoots(["~/code"])
+        XCTAssertEqual(fx.locator().clone(ofRepo: repo("example-org/private-tools"))?.copy, fx.home + "/code/private-tools")
     }
 
     // spec-example: local-copy-source / data outside the clone
@@ -912,6 +925,27 @@ final class LocalCopyTests: XCTestCase {
         try FileManager.default.setAttributes([.posixPermissions: 0o444], ofItemAtPath: root + "/shut")
         defer { try? FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: root + "/shut") }
         XCTAssertEqual(try read("shut/"), "(2 entries not listed: their names cannot be shown as written)")
+    }
+
+    // spec-example: local-copy-source / path bytes that are not UTF-8
+    func testUndecodablePathsRefuseTheRequest() throws {
+        _ = try readableCopy()
+        let address = "local+plugin://docs-plugin@example-market/references/guide.md"
+        let undecodable = { (_: String) -> String? in LocalPath.string(fromPathBytes: Array("/a".utf8) + [0xFF]) }
+        // the real path of the target cannot be decoded
+        XCTAssertThrowsError(try LocalCopyReader.read(address: address, locator: fx.locator(), maxBytes: 200_000,
+                                                      afterResolving: { _ in }, resolve: undecodable,
+                                                      openedPath: LocalPath.path(ofOpenFile:)))
+        // the path of the opened file cannot be decoded
+        XCTAssertThrowsError(try LocalCopyReader.read(address: address, locator: fx.locator(), maxBytes: 200_000,
+                                                      afterResolving: { _ in }, resolve: LocalPath.real,
+                                                      openedPath: { _ in LocalPath.string(fromPathBytes: [0x2F, 0xFF]) })) { error in
+            XCTAssertEqual(error as? LocalCopyError, .outsideRoot(address))
+        }
+        // with both decoders as they are, the same request reads the file
+        XCTAssertEqual(try LocalCopyReader.read(address: address, locator: fx.locator(), maxBytes: 200_000,
+                                                afterResolving: { _ in }, resolve: LocalPath.real,
+                                                openedPath: LocalPath.path(ofOpenFile:)), "guide text\n")
     }
 
     // spec-example: local-copy-source / path bytes that are not UTF-8
