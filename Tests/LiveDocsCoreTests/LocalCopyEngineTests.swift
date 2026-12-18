@@ -16,17 +16,21 @@ private struct StatusHTTP: HTTPClient {
 private final class ProbeHTTP: HTTPClient, @unchecked Sendable {
     struct NoAnswer: Error {}
     private let lock = NSLock()
-    private var _urls: [String] = []
+    /// Every request: method, URL and headers, GET and POST alike.
+    private var _requests: [(method: String, url: String, headers: [String: String])] = []
     let status: Int?
     init(status: Int?) { self.status = status }
-    var urls: [String] { lock.lock(); defer { lock.unlock() }; return _urls }
+    var requests: [(method: String, url: String, headers: [String: String])] {
+        lock.lock(); defer { lock.unlock() }; return _requests
+    }
     func get(_ url: String, headers: [String: String]) async throws -> HTTPResponse {
-        lock.lock(); _urls.append(url); lock.unlock()
+        lock.lock(); _requests.append(("GET", url, headers)); lock.unlock()
         guard let status else { throw NoAnswer() }
         return HTTPResponse(status: status, contentType: "text/html", body: Data("page".utf8))
     }
     func post(_ url: String, body: Data, headers: [String: String]) async throws -> HTTPResponse {
-        HTTPResponse(status: 404, contentType: "text/html", body: Data())
+        lock.lock(); _requests.append(("POST", url, headers)); lock.unlock()
+        return HTTPResponse(status: 404, contentType: "text/html", body: Data())
     }
 }
 
@@ -101,7 +105,12 @@ final class LocalCopyEngineTests: XCTestCase {
             let engine = DiscoveryEngine(http: http, localCopies: RecordingLocator(answer: [pluginCopy]))
             let sources = await engine.resolveSources(.init(repo: RepoID(parsing: "example-org/private-tools")))
             let label = status.map(String.init) ?? "no answer"
-            XCTAssertEqual(http.urls, [page], label)
+            // one anonymous GET for the page, nothing else
+            XCTAssertEqual(http.requests.map(\.method), ["GET"], label)
+            XCTAssertEqual(http.requests.map(\.url), [page], label)
+            let sent = Set(http.requests.flatMap { $0.headers.keys.map { $0.lowercased() } })
+            XCTAssertFalse(sent.contains("authorization"), label)
+            XCTAssertFalse(sent.contains("cookie"), label)
             if readable {
                 XCTAssertEqual(sources.map(\.kind), [.repoReadme], label)
                 XCTAssertEqual(sources.first?.url, page, label)

@@ -51,6 +51,21 @@ final class GitInfoTests: XCTestCase {
         XCTAssertNil(ProcessGitInfo().head(of: repoDir))
     }
 
+    // spec-example: local-copy-source / replaced commit
+    func testReplacedCommit() throws {
+        let repoDir = base + "/replaced"
+        git(["init", "-q", repoDir])
+        commit(repoDir, "a.txt")
+        let first = git(["rev-parse", "HEAD"], in: repoDir).trimmingCharacters(in: .whitespacesAndNewlines)
+        commit(repoDir, "b.txt")
+        let head = git(["rev-parse", "HEAD"], in: repoDir).trimmingCharacters(in: .whitespacesAndNewlines)
+        git(["replace", head, first], in: repoDir)
+        let object = repoDir + "/.git/objects/" + head.prefix(2) + "/" + head.dropFirst(2)
+        try FileManager.default.setAttributes([.posixPermissions: 0o644], ofItemAtPath: object)
+        try FileManager.default.removeItem(atPath: object)
+        XCTAssertNil(ProcessGitInfo().head(of: repoDir))
+    }
+
     // spec-example: local-copy-source / no other repository
     func testNoOtherRepository() throws {
         // the outer repository's branch is two commits behind its origin, so the outer

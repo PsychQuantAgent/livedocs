@@ -40,6 +40,9 @@ public struct RepoID: Sendable, Equatable, CustomStringConvertible {
             var after = s[scheme.upperBound...]
             // drop userinfo (`git@`, `user:token@`) before the host
             if let slash = after.firstIndex(of: "/"), let at = after[..<slash].lastIndex(of: "@") {
+                // user information: RFC 3986 characters only
+                let allowed = Set("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-._~!$&'()*+,;=:%")
+                guard after[..<at].allSatisfy({ allowed.contains($0) }) else { return nil }
                 after = after[after.index(after: at)...]
             }
             guard let slash = after.firstIndex(of: "/") else { return nil }
@@ -288,13 +291,15 @@ public struct LocalCopyLocator: LocalCopyLocating {
     private func cloneCandidates() -> [(path: String, real: String)] {
         guard let text = try? String(contentsOfFile: cloneRootsFile, encoding: .utf8) else { return [] }
         var out: [(path: String, real: String)] = []
-        for raw in text.split(whereSeparator: \.isNewline) {
+        // a line ends at a line feed (a carriage return right before it is dropped); every
+        // other character, U+2028 included, belongs to the line
+        for raw in text.components(separatedBy: "\n") {
             // used as written: spaces and tabs can be part of a folder's name
-            var line = String(raw)
+            var line = raw.hasSuffix("\r") ? String(raw.dropLast()) : raw
             if line.allSatisfy({ $0 == " " || $0 == "\t" }) || line.hasPrefix("#") { continue }
             // a NUL would end the path early in every system call: such a line names nothing
-            if line.unicodeScalars.contains("\u{0}") { continue }
-            if line == "~" { line = home } else if line.hasPrefix("~/") { line = home + line.dropFirst(1) }
+            if LocalPath.hasNUL(line) { continue }
+            if line.hasPrefix("~/") { line = home + line.dropFirst(1) }   // `~` alone is not expanded
             guard line.hasPrefix("/") else { continue }
             while line.count > 1 && line.hasSuffix("/") { line.removeLast() }
             guard let listedReal = LocalPath.real(line) else { continue }
@@ -342,8 +347,11 @@ enum DottedVersion {
 
 /// Small file-system helpers. `real` is realpath(3): every symbolic link resolved.
 enum LocalPath {
+    /// A NUL would end the path early in every system call: such a path names nothing.
+    static func hasNUL(_ path: String) -> Bool { path.utf8.contains(0) }
+
     static func real(_ path: String) -> String? {
-        guard let p = realpath(path, nil) else { return nil }
+        guard !hasNUL(path), let p = realpath(path, nil) else { return nil }
         defer { free(p) }
         return String(cString: p)
     }
@@ -386,6 +394,7 @@ enum LocalPath {
     }
 
     static func isDirectory(_ path: String) -> Bool {
+        guard !hasNUL(path) else { return false }
         var isDir: ObjCBool = false
         return FileManager.default.fileExists(atPath: path, isDirectory: &isDir) && isDir.boolValue
     }
@@ -397,6 +406,7 @@ enum LocalPath {
 
     /// A directory that is not a symbolic link (lstat).
     static func isRealDirectory(_ path: String) -> Bool {
+        guard !hasNUL(path) else { return false }
         var st = stat()
         return lstat(path, &st) == 0 && (st.st_mode & S_IFMT) == S_IFDIR
     }
@@ -404,7 +414,8 @@ enum LocalPath {
     /// Open `path` for reading without following a symbolic link in its last component
     /// and without waiting on a special file; -1 with errno set when it cannot be opened.
     static func openNoFollow(_ path: String) -> Int32 {
-        open(path, O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC)
+        guard !hasNUL(path) else { errno = EINVAL; return -1 }
+        return open(path, O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC)
     }
 
     /// The path the open file `fd` has now, as the kernel names it.
@@ -492,6 +503,7 @@ public enum LocalCopyReader {
     static func read(address: String, locator: LocalCopyLocating, maxBytes: Int,
                      afterResolving: (String) throws -> Void) throws -> String {
         let (copy, path) = try locate(address: address, locator: locator)
+        if LocalPath.hasNUL(path) { throw LocalCopyError.malformedAddress(address) }
         if path.utf8.first == UInt8(ascii: "/") { throw LocalCopyError.outsideRoot(address) }
         // Hidden components (`.git`, `.env`, …) are never read: a clone's `.git/config`
         // can hold credentials in a remote URL.
@@ -524,9 +536,14 @@ public enum LocalCopyReader {
 
         switch st.st_mode & S_IFMT {
         case S_IFDIR:
-            let names = try listing(of: fd, address: address)
+            let all = try listing(of: fd, address: address)
+            // a name holding a control character would read as two lines, or hide the notes below
+            let names = all.filter { !$0.unicodeScalars.contains { $0.value < 0x20 || $0.value == 0x7F } }
+            let hidden = all.count - names.count
             var lines = Array(names.prefix(maxListing))
             if names.count > maxListing { lines.append("(\(names.count - maxListing) more entries not listed)") }
+            if hidden == 1 { lines.append("(1 entry with a control character in its name not listed)") }
+            if hidden > 1 { lines.append("(\(hidden) entries with a control character in their names not listed)") }
             return TextSanitize.truncateUTF8(TextSanitize.forModel(lines.joined(separator: "\n")), maxBytes: maxBytes)
         case S_IFREG:
             if Int64(st.st_size) > Int64(maxFileBytes) { throw LocalCopyError.tooLarge(address) }

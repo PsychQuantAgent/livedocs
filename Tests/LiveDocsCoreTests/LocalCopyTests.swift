@@ -269,6 +269,17 @@ final class LocalCopyTests: XCTestCase {
             try f.install("p1", "market-a", version: "0.1.0")
             XCTAssertEqual(f.locator().copies(ofRepo: target), [])
         }
+        // an install path holding NUL, whose part before it is a real install directory
+        do {
+            let f = try LocalCopyFixture(); defer { f.remove() }
+            try f.marketplace("market-a", repo: "example-org/private-tools", plugins: [("p1", #""./plugin""#, nil)])
+            let dir = try f.install("p1", "market-a", version: "0.1.0")
+            let installed: [String: Any] = ["version": 2, "plugins": ["p1@market-a": [
+                ["scope": "user", "installPath": dir + "\u{0}/elsewhere", "version": "0.1.0"]]]]
+            try f.write(f.claudeDir + "/plugins/installed_plugins.json",
+                        String(decoding: try JSONSerialization.data(withJSONObject: installed), as: UTF8.self))
+            XCTAssertEqual(f.locator().copies(ofRepo: target), [])
+        }
         // a record without a version
         do {
             let f = try LocalCopyFixture(); defer { f.remove() }
@@ -402,6 +413,29 @@ final class LocalCopyTests: XCTestCase {
             try f.cloneRoots(["~/code/private-tools\u{0}/elsewhere"])
             XCTAssertNil(f.locator().clone(ofRepo: target))
         }
+        // `~` alone is not expanded, even when the home directory holds a clone directly
+        do {
+            let f = try LocalCopyFixture(); defer { f.remove() }
+            try f.clone(at: f.home + "/private-tools", origin: "https://github.com/example-org/private-tools")
+            try f.cloneRoots(["~"])
+            XCTAssertNil(f.locator().clone(ofRepo: target))
+        }
+        // U+2028 belongs to the folder's name; only a line feed ends a line
+        do {
+            let f = try LocalCopyFixture(); defer { f.remove() }
+            try f.clone(at: f.home + "/code/private-tools", origin: "https://github.com/example-org/private-tools")
+            try f.clone(at: f.home + "/code\u{2028}x/private-tools", origin: "https://github.com/example-org/private-tools")
+            try f.cloneRoots(["~/code\u{2028}x"])
+            XCTAssertEqual(f.locator().clone(ofRepo: target)?.copy, f.home + "/code\u{2028}x/private-tools")
+        }
+        // user information: a space is not allowed; letters, a token and a digit port are
+        for (origin, found) in [("https://us er@github.com/example-org/private-tools", false),
+                                ("https://user:token@github.com:443/example-org/private-tools.git", true)] {
+            let f = try LocalCopyFixture(); defer { f.remove() }
+            try f.clone(at: f.home + "/code/private-tools", origin: origin)
+            try f.cloneRoots(["~/code"])
+            XCTAssertEqual(f.locator().clone(ofRepo: target) != nil, found, origin)
+        }
         // a listed line with a trailing space names that folder, not the one without the space
         do {
             let f = try LocalCopyFixture(); defer { f.remove() }
@@ -431,6 +465,7 @@ final class LocalCopyTests: XCTestCase {
             ("\u{FEFF}\turl = https://github.com/example-org/private-tools", true),
             ("\turl = https://github.com/example-org/other-tools\n\turl = https://github.com/example-org/private-tools", false),
             ("\turl = \" https://github.com/example-org/private-tools\"", false),
+            ("\turl = \\\n\t    https://github.com/example-org/private-tools", true),
         ]
         for (line, found) in lines {
             let f = try LocalCopyFixture(); defer { f.remove() }
@@ -656,6 +691,11 @@ final class LocalCopyTests: XCTestCase {
         XCTAssertThrowsError(try read("/etc/hosts")) { error in
             XCTAssertEqual(error as? LocalCopyError, .outsideRoot("local+plugin://docs-plugin@example-market//etc/hosts"))
         }
+        // a path holding NUL is malformed, although the part before it is a real file
+        XCTAssertThrowsError(try read("references/guide.md\u{0}.txt")) { error in
+            XCTAssertEqual(error as? LocalCopyError,
+                           .malformedAddress("local+plugin://docs-plugin@example-market/references/guide.md\u{0}.txt"))
+        }
         // a chain of links that passes outside the root and ends inside it
         try FileManager.default.createSymbolicLink(atPath: fx.base + "/outside/round",
                                                    withDestinationPath: root + "/references/guide.md")
@@ -775,6 +815,14 @@ final class LocalCopyTests: XCTestCase {
         XCTAssertThrowsError(try read("local+clone://example-org/private-tools")) { error in
             XCTAssertEqual(error as? LocalCopyError, .malformedAddress("local+clone://example-org/private-tools"))
         }
+    }
+
+    // spec-example: local-copy-source / names with control characters
+    func testNamesWithControlCharacters() throws {
+        let root = try readableCopy()
+        try fx.write(root + "/odd/a.md", "a")
+        try fx.write(root + "/odd/b\nc.md", "b")
+        XCTAssertEqual(try read("odd/"), "a.md\n(1 entry with a control character in its name not listed)")
     }
 
     // spec-example: local-copy-source / listing limit

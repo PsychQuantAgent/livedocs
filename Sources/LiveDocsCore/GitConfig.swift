@@ -167,7 +167,11 @@ enum GitConfig {
                     v.unicodeScalars.append(mapped)
                     continue
                 }
-                if !quoted, ch == " " || ch == "\t" { pending.unicodeScalars.append(ch); i += 1; continue }
+                // blanks before any content are skipped (git does so, also after a continued line)
+                if !quoted, ch == " " || ch == "\t" {
+                    if !v.isEmpty { pending.unicodeScalars.append(ch) }
+                    i += 1; continue
+                }
                 v += pending; pending = ""
                 v.unicodeScalars.append(ch)
                 i += 1

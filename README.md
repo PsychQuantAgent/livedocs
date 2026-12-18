@@ -111,9 +111,10 @@ from the copy already on your machine, without publishing anything and without y
   and only when it has one install folder and a version: several installations in different
   folders are skipped, since which one applies depends on the project.
 - Clones are looked for only in the folders listed in `$XDG_CONFIG_HOME/livedocs/clone-roots`
-  (else `~/.config/livedocs/clone-roots`): one folder per line, used exactly as written (spaces
-  and tabs are part of the name; a line of only spaces or tabs is skipped), `#` at the start
-  makes a comment, `~/` is your home. A listed folder counts if it is a clone, otherwise its direct subfolders that are clones
+  (else `~/.config/livedocs/clone-roots`): one folder per line, used exactly as written (a line
+  ends at a line feed; spaces, tabs and every other character are part of the name; a line of
+  only spaces or tabs, or one holding a NUL, is skipped), `#` at the start makes a comment, and
+  `~/` is your home (`~` alone is not expanded). A listed folder counts if it is a clone, otherwise its direct subfolders that are clones
   (hidden ones included); nothing deeper is searched, a symbolic link in a listed folder never
   leads to a clone elsewhere, `.git` must be a real folder, and a clone that is your home folder
   (or contains it) is never used. `origin` is read as git reads its config, and only
@@ -133,7 +134,8 @@ from the copy already on your machine, without publishing anything and without y
   stay inside the copy after symbolic links are resolved, no component may start with `.`
   (`.git`, `.env`, …), and the file that is opened is checked again after opening. Only regular
   files (at most 10,000,000 bytes, UTF-8) and folders are read; a folder returns its entry names,
-  with `/` only on real subfolders (links are not followed). Text is sanitized like fetched web
+  with `/` only on real subfolders (links are not followed) and a separate count of names holding
+  a control character, which are not listed. Text is sanitized like fetched web
   content.
 - livedocs never updates a copy. When the remote is newer, the `look-up` skill asks you first and
   runs the update only if you agree; if the update fails it says so and answers from the copy as
