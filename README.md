@@ -100,8 +100,10 @@ from the copy already on your machine, without publishing anything and without y
   version or `HEAD`), and the remote as of the last sync: for a plugin, the version your local
   marketplace listing gives (as of the last marketplace update); for a clone, whether the upstream
   branch is ahead (as of the last fetch). `remote_newer: null` means it could not be told.
-- Installed plugins are found from Claude Code's own records (`$CLAUDE_CONFIG_DIR`, else
-  `~/.claude`). If those records cannot be read, there is simply no local copy. The repository a
+- Installed plugins are found from Claude Code's own records: in `$CLAUDE_CONFIG_DIR` when it is
+  an absolute path, in `~/.claude` when it is not set or is empty. Any other value (a relative
+  path) means no installed plugin is found, rather than the records of another configuration.
+  If those records cannot be read, there is simply no local copy. The repository a
   plugin comes from is the one its marketplace lists now: Claude Code's install record does not
   say where a plugin was installed from, so an install made before the marketplace changed that
   plugin's source cannot be told apart. A plugin counts

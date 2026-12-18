@@ -76,12 +76,18 @@ enum GitConfig {
 
         var atEnd: Bool { i >= c.count }
 
+        /// After a key git skips only spaces and tabs.
         mutating func skipBlanks() { while !atEnd, c[i] == " " || c[i] == "\t" { i += 1 } }
+        /// Where git uses its own `isspace` (start of a line, between a section name and its
+        /// subsection, in a value), a carriage return not followed by a line feed is a blank
+        /// too; a form feed or vertical tab is not (checked against git 2.55).
+        func isSpace(_ s: Unicode.Scalar) -> Bool { s == " " || s == "\t" || s == "\r" }
+        mutating func skipSpaces() { while !atEnd, isSpace(c[i]) { i += 1 } }
         mutating func skipLine() { while !atEnd, c[i] != "\n" { i += 1 } }
 
         mutating func parse() -> [Entry]? {
             while true {
-                skipBlanks()
+                skipSpaces()
                 if atEnd { return out }
                 switch c[i] {
                 case "\n": i += 1
@@ -100,7 +106,7 @@ enum GitConfig {
             guard !name.isEmpty else { return false }
             // as git: after the name comes `]`, or blanks and then a quoted subsection
             let blankStart = i
-            skipBlanks()
+            skipSpaces()
             let hadBlanks = i > blankStart
             var sub: String?
             if !atEnd, c[i] == "\"" {
@@ -181,7 +187,7 @@ enum GitConfig {
                     continue
                 }
                 // blanks before any content are skipped (git does so, also after a continued line)
-                if !quoted, ch == " " || ch == "\t" {
+                if !quoted, isSpace(ch) {
                     if !v.isEmpty { pending.unicodeScalars.append(ch) }
                     i += 1; continue
                 }

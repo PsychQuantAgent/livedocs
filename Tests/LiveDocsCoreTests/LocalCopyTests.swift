@@ -513,6 +513,8 @@ final class LocalCopyTests: XCTestCase {
             ("HEADER [remote\"origin\"]\n\turl = https://github.com/example-org/private-tools", false),
             ("HEADER [core ]\n[remote \"origin\"]\n\turl = https://github.com/example-org/private-tools", false),
             ("HEADER [core]\n\tbare # note\n[remote \"origin\"]\n\turl = https://github.com/example-org/private-tools", false),
+            ("HEADER [remote\r\"origin\"]\n\turl = https://github.com/example-org/private-tools", true),
+            ("\turl = https://github.com/example-org/private-tools\u{0C}", false),
         ]
         for (line, found) in lines {
             let f = try LocalCopyFixture(); defer { f.remove() }
@@ -675,6 +677,8 @@ final class LocalCopyTests: XCTestCase {
             ("0.10.0", "0.9.0", false),
             ("0.3.0", nil, nil),
             ("0.3.0", "latest", nil),
+            ("1.99999999999999999999.0", "1.100000000000000000000.0", true),
+            ("0.010.0", "0.10.0", false),
         ]
         for (installed, listed, expected) in cases {
             let f = try LocalCopyFixture()
@@ -955,6 +959,28 @@ final class LocalCopyTests: XCTestCase {
                                                 openedPath: LocalPath.path(ofOpenFile:)), "guide text\n")
     }
 
+    // spec-example: local-copy-source / listing that fails partway
+    func testListingThatFailsPartway() throws {
+        let root = try readableCopy()
+        try fx.write(root + "/references/b.md", "b")
+        let address = "local+plugin://docs-plugin@example-market/references/"
+        var calls = 0
+        XCTAssertThrowsError(try LocalCopyReader.read(address: address, locator: fx.locator(), maxBytes: 200_000,
+                                                      afterResolving: { _ in },
+                                                      readEntry: { dir in
+                                                          calls += 1
+                                                          if calls == 1 { return readdir(dir) }
+                                                          errno = EIO   // a read error, not the end of the directory
+                                                          return nil
+                                                      })) { error in
+            XCTAssertEqual(error as? LocalCopyError, .notFound(address))
+        }
+        XCTAssertEqual(calls, 2)
+        // read as it is, the same directory lists its names
+        XCTAssertEqual(try LocalCopyReader.read(address: address, locator: fx.locator(), maxBytes: 200_000),
+                       "b.md\nguide.md\nlink-in\nlink-out")
+    }
+
     // spec-example: local-copy-source / path bytes that are not UTF-8
     func testPathBytesThatAreNotUTF8() {
         XCTAssertNil(LocalPath.string(fromPathBytes: [0x2F, 0x61, 0xFF]))
@@ -962,6 +988,61 @@ final class LocalCopyTests: XCTestCase {
         // the C-string path every system call result goes through
         let raw: [CChar] = [0x2F, 0x61, CChar(bitPattern: 0xFF), 0]
         XCTAssertNil(raw.withUnsafeBufferPointer { LocalPath.string(fromCString: $0.baseAddress!) })
+    }
+
+    // spec-example: local-copy-source / plugin records location
+    func testPluginRecordsLocation() throws {
+        let git = FakeGit()
+        XCTAssertEqual(LocalCopyLocator.standard(git: git, environment: ["HOME": "/h", "CLAUDE_CONFIG_DIR": "/c"]).claudeDir, "/c")
+        XCTAssertEqual(LocalCopyLocator.standard(git: git, environment: ["HOME": "/h"]).claudeDir, "/h/.claude")
+        XCTAssertEqual(LocalCopyLocator.standard(git: git, environment: ["HOME": "/h", "CLAUDE_CONFIG_DIR": ""]).claudeDir, "/h/.claude")
+        XCTAssertNil(LocalCopyLocator.standard(git: git, environment: ["HOME": "/h", "CLAUDE_CONFIG_DIR": "relative"]).claudeDir)
+        // a relative value does not fall back to the records in the home directory
+        try fx.marketplace("example-market", repo: "example-org/private-tools", plugins: [("docs-plugin", #""./plugin""#, nil)])
+        try fx.install("docs-plugin", "example-market", version: "0.3.0")
+        try FileManager.default.createSymbolicLink(atPath: fx.home + "/.claude", withDestinationPath: fx.claudeDir)
+        let target = repo("example-org/private-tools")
+        let env = ["HOME": fx.home, "XDG_CONFIG_HOME": fx.home + "/no-config"]
+        XCTAssertEqual(LocalCopyLocator.standard(git: git, environment: env).copies(ofRepo: target).count, 1)
+        XCTAssertEqual(LocalCopyLocator.standard(git: git, environment: env.merging(["CLAUDE_CONFIG_DIR": "relative"]) { $1 })
+                        .copies(ofRepo: target).count, 0)
+    }
+
+    /// The url `git config -f <file> --get remote.origin.url` reads, or nil when git reads none.
+    private func gitConfigURL(_ file: String) throws -> String? {
+        let p = Process()
+        p.executableURL = URL(fileURLWithPath: "/usr/bin/env")
+        p.arguments = ["git", "config", "-f", file, "--get", "remote.origin.url"]
+        p.environment = ["PATH": ProcessInfo.processInfo.environment["PATH"] ?? "/usr/bin:/bin",
+                         "HOME": fx.home, "GIT_CONFIG_NOSYSTEM": "1", "GIT_CONFIG_GLOBAL": "/dev/null"]
+        let out = Pipe()
+        p.standardOutput = out
+        p.standardError = FileHandle.nullDevice
+        try p.run()
+        var bytes = [UInt8](out.fileHandleForReading.readDataToEndOfFile())
+        p.waitUntilExit()
+        guard p.terminationStatus == 0 else { return nil }
+        if bytes.last == 0x0A { bytes.removeLast() }
+        return String(decoding: bytes, as: UTF8.self)
+    }
+
+    // spec-example: local-copy-source / blanks as git reads them
+    func testBlanksAsGitReadsThem() throws {
+        let url = "https://github.com/example-org/private-tools"
+        let cases: [(String, [UInt8], String?)] = [
+            ("CR and a space at the end", Array("\turl = \(url)\r \n".utf8), url),
+            ("CR at the start of the line", Array("\r\turl = \(url)\n".utf8), url),
+            ("CR at the start of the value", Array("\turl =\r\(url)\n".utf8), url),
+            ("form feed at the end", Array("\turl = \(url)\u{0C}\n".utf8), url + "\u{0C}"),
+            ("CR after the key", Array("\turl\r= \(url)\n".utf8), nil),
+        ]
+        for (label, line, expected) in cases {
+            let bytes = Array("[remote \"origin\"]\n".utf8) + line
+            XCTAssertEqual(GitConfig.parse(bytes: bytes).flatMap(GitConfig.originURL), expected, label)
+            let file = fx.home + "/blank-case"
+            try Data(bytes).write(to: URL(fileURLWithPath: file))
+            XCTAssertEqual(try gitConfigURL(file), expected, "git: " + label)
+        }
     }
 
     // spec-example: local-copy-source / clone-roots location

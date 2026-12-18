@@ -133,14 +133,16 @@ public protocol LocalCopyLocating: Sendable {
 
 /// The locator over Claude Code's local plugin records and the user's clone roots.
 public struct LocalCopyLocator: LocalCopyLocating {
-    public let claudeDir: String
+    /// The Claude Code configuration directory, or nil when none can be placed: no
+    /// installed plugin is found then, rather than records of another configuration.
+    public let claudeDir: String?
     public let cloneRootsFile: String
     public let home: String
     public let git: GitInfoReading
     /// More entries than this in a clone's `.git` and git is not run for it.
     public let gitEntryLimit: Int
 
-    public init(claudeDir: String, cloneRootsFile: String, home: String, git: GitInfoReading,
+    public init(claudeDir: String?, cloneRootsFile: String, home: String, git: GitInfoReading,
                 gitEntryLimit: Int = 100_000) {
         self.claudeDir = claudeDir
         self.cloneRootsFile = cloneRootsFile
@@ -149,13 +151,17 @@ public struct LocalCopyLocator: LocalCopyLocating {
         self.gitEntryLimit = gitEntryLimit
     }
 
-    /// The locator for this machine: `$CLAUDE_CONFIG_DIR` (else `~/.claude`) and
-    /// `$XDG_CONFIG_HOME/livedocs/clone-roots` (else `~/.config/livedocs/clone-roots`).
+    /// The locator for this machine: `$CLAUDE_CONFIG_DIR` when it is an absolute path,
+    /// `~/.claude` when it is not set or is empty, and no plugin records at all for any other
+    /// value; `$XDG_CONFIG_HOME/livedocs/clone-roots` (else `~/.config/livedocs/clone-roots`).
     public static func standard(git: GitInfoReading,
                                 environment: [String: String] = ProcessInfo.processInfo.environment) -> LocalCopyLocator {
         let home = environment["HOME"].flatMap { $0.isEmpty ? nil : $0 } ?? NSHomeDirectory()
         let absolute = { (s: String) in s.utf8.first == UInt8(ascii: "/") ? s : nil }
-        let claude = environment["CLAUDE_CONFIG_DIR"].flatMap(absolute) ?? home + "/.claude"
+        // a relative value names a configuration this process cannot place: no records are
+        // read, rather than the default configuration's in its place
+        let claudeVar = environment["CLAUDE_CONFIG_DIR"] ?? ""
+        let claude: String? = claudeVar.isEmpty ? home + "/.claude" : absolute(claudeVar)
         let config = environment["XDG_CONFIG_HOME"].flatMap(absolute) ?? home + "/.config"
         return LocalCopyLocator(claudeDir: claude, cloneRootsFile: config + "/livedocs/clone-roots", home: home, git: git)
     }
@@ -215,6 +221,7 @@ public struct LocalCopyLocator: LocalCopyLocating {
     /// whose one install directory exists inside the plugin cache, in key order. Records
     /// that are missing or not in the expected shape yield nothing.
     private func installedPlugins() -> [Installed] {
+        guard let claudeDir else { return [] }
         let pluginsDir = claudeDir + "/plugins"
         guard let installed = LocalPath.json(pluginsDir + "/installed_plugins.json") as? [String: Any],
               let entries = installed["plugins"] as? [String: Any],
@@ -336,19 +343,23 @@ enum DottedVersion {
     static func compare(_ a: String, _ b: String) -> Int? {
         guard let x = parts(a), let y = parts(b) else { return nil }
         for i in 0..<max(x.count, y.count) {
-            let l = i < x.count ? x[i] : 0, r = i < y.count ? y[i] : 0
-            if l != r { return l > r ? 1 : -1 }
+            let l = i < x.count ? x[i] : [], r = i < y.count ? y[i] : []
+            // without leading zeros, more digits is the larger number; equal lengths compare digit by digit
+            if l.count != r.count { return l.count > r.count ? 1 : -1 }
+            if l != r { return l.lexicographicallyPrecedes(r) ? -1 : 1 }
         }
         return 0
     }
 
-    private static func parts(_ s: String) -> [Int]? {
-        let comps = s.split(separator: ".", omittingEmptySubsequences: false)
+    /// The digits of each part without leading zeros (zero is no digits), so that a part
+    /// of any length compares by its value without converting it to a bounded integer.
+    private static func parts(_ s: String) -> [[UInt8]]? {
+        let comps = s.utf8.split(separator: UInt8(ascii: "."), omittingEmptySubsequences: false)
         guard !comps.isEmpty else { return nil }
-        var out: [Int] = []
+        var out: [[UInt8]] = []
         for c in comps {
-            guard !c.isEmpty, c.allSatisfy({ $0.isASCII && $0.isNumber }), let n = Int(c) else { return nil }
-            out.append(n)
+            guard !c.isEmpty, c.allSatisfy({ $0 >= UInt8(ascii: "0") && $0 <= UInt8(ascii: "9") }) else { return nil }
+            out.append(Array(c.drop { $0 == UInt8(ascii: "0") }))
         }
         return out
     }
@@ -527,7 +538,8 @@ public enum LocalCopyReader {
     static func read(address: String, locator: LocalCopyLocating, maxBytes: Int,
                      afterResolving: (String) throws -> Void,
                      resolve: (String) -> String? = LocalPath.real,
-                     openedPath: (Int32) -> String? = LocalPath.path(ofOpenFile:)) throws -> String {
+                     openedPath: (Int32) -> String? = LocalPath.path(ofOpenFile:),
+                     readEntry: (UnsafeMutablePointer<DIR>) -> UnsafeMutablePointer<dirent>? = { readdir($0) }) throws -> String {
         // a NUL is refused before any copy is looked up
         if LocalPath.hasNUL(address) { throw LocalCopyError.malformedAddress(address) }
         let (copy, path) = try locate(address: address, locator: locator)
@@ -563,7 +575,7 @@ public enum LocalCopyReader {
 
         switch st.st_mode & S_IFMT {
         case S_IFDIR:
-            let all = try listing(of: fd, address: address)
+            let all = try listing(of: fd, address: address, readEntry: readEntry)
             // a name holding a control character would read as two lines, or hide the notes below
             // only names that read back the same entry: none the sanitization would change
             let names = all.filter { name in
@@ -605,7 +617,8 @@ public enum LocalCopyReader {
 
     /// The names in the open directory `fd`, sorted, without names starting with `.`; an
     /// entry that is a directory itself gets a trailing `/` (a symbolic link is not followed).
-    private static func listing(of fd: Int32, address: String) throws -> [String] {
+    private static func listing(of fd: Int32, address: String,
+                                readEntry: (UnsafeMutablePointer<DIR>) -> UnsafeMutablePointer<dirent>?) throws -> [String] {
         let dirFD = dup(fd)
         guard dirFD >= 0, let dir = fdopendir(dirFD) else {
             if dirFD >= 0 { close(dirFD) }
@@ -613,7 +626,14 @@ public enum LocalCopyReader {
         }
         defer { closedir(dir) }
         var names: [String] = []
-        while let entry = readdir(dir) {
+        while true {
+            errno = 0
+            guard let entry = readEntry(dir) else {
+                // nil is the end of the directory only when no error was set: a listing read in
+                // part is not returned
+                if errno != 0 { throw LocalCopyError.notFound(address) }
+                break
+            }
             var raw = entry.pointee.d_name
             // a name that is not valid UTF-8 would not read back: it is counted, not listed
             guard let name = withUnsafeBytes(of: &raw, { String(validatingCString: $0.bindMemory(to: CChar.self).baseAddress!) }) else {
