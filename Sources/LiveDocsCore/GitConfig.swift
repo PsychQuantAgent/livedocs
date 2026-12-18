@@ -90,9 +90,13 @@ enum GitConfig {
             var name = ""
             while !atEnd, isNameChar(c[i]) { name.unicodeScalars.append(c[i]); i += 1 }
             guard !name.isEmpty else { return false }
+            // as git: after the name comes `]`, or blanks and then a quoted subsection
+            let blankStart = i
             skipBlanks()
+            let hadBlanks = i > blankStart
             var sub: String?
             if !atEnd, c[i] == "\"" {
+                guard hadBlanks else { return false }   // `[remote"origin"]`
                 i += 1
                 var s = ""
                 while !atEnd, c[i] != "\"" {
@@ -103,6 +107,8 @@ enum GitConfig {
                 guard !atEnd else { return false }
                 i += 1
                 sub = s   // git requires `]` right after the closing quote: no blanks here
+            } else if hadBlanks {
+                return false                             // `[core ]`: blanks must lead to a quote
             } else if let dot = name.firstIndex(of: ".") {
                 sub = String(name[name.index(after: dot)...]).lowercased()
                 name = String(name[..<dot])

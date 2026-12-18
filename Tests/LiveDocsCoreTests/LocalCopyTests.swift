@@ -495,6 +495,8 @@ final class LocalCopyTests: XCTestCase {
             ("\turl = \" https://github.com/example-org/private-tools\"", false),
             ("\turl = \\\n\t    https://github.com/example-org/private-tools", true),
             ("HEADER [remote \"origin\" ]\n\turl = https://github.com/example-org/private-tools", false),
+            ("HEADER [remote\"origin\"]\n\turl = https://github.com/example-org/private-tools", false),
+            ("HEADER [core ]\n[remote \"origin\"]\n\turl = https://github.com/example-org/private-tools", false),
         ]
         for (line, found) in lines {
             let f = try LocalCopyFixture(); defer { f.remove() }

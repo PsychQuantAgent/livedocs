@@ -155,8 +155,9 @@ public struct LocalCopyLocator: LocalCopyLocating {
     public static func standard(git: GitInfoReading,
                                 environment: [String: String] = ProcessInfo.processInfo.environment) -> LocalCopyLocator {
         let home = environment["HOME"].flatMap { $0.isEmpty ? nil : $0 } ?? NSHomeDirectory()
-        let claude = environment["CLAUDE_CONFIG_DIR"].flatMap { $0.hasPrefix("/") ? $0 : nil } ?? home + "/.claude"
-        let config = environment["XDG_CONFIG_HOME"].flatMap { $0.hasPrefix("/") ? $0 : nil } ?? home + "/.config"
+        let absolute = { (s: String) in s.utf8.first == UInt8(ascii: "/") ? s : nil }
+        let claude = environment["CLAUDE_CONFIG_DIR"].flatMap(absolute) ?? home + "/.claude"
+        let config = environment["XDG_CONFIG_HOME"].flatMap(absolute) ?? home + "/.config"
         return LocalCopyLocator(claudeDir: claude, cloneRootsFile: config + "/livedocs/clone-roots", home: home, git: git)
     }
 
@@ -579,7 +580,11 @@ public enum LocalCopyReader {
         var names: [String] = []
         while let entry = readdir(dir) {
             var raw = entry.pointee.d_name
-            let name = withUnsafeBytes(of: &raw) { String(cString: $0.bindMemory(to: CChar.self).baseAddress!) }
+            // a name that is not valid UTF-8 would not read back: it is counted, not listed
+            guard let name = withUnsafeBytes(of: &raw, { String(validatingCString: $0.bindMemory(to: CChar.self).baseAddress!) }) else {
+                names.append("\u{0}")   // stands for an entry that cannot be shown; filtered out and counted below
+                continue
+            }
             if name.utf8.first == UInt8(ascii: ".") { continue }
             var st = stat()
             let isDir = fstatat(fd, name, &st, AT_SYMLINK_NOFOLLOW) == 0 && (st.st_mode & S_IFMT) == S_IFDIR
