@@ -8,7 +8,7 @@ When a GitHub repository cannot be read anonymously (typically because it is pri
 
 ### Requirement: Local copies are listed only for a named repository that cannot be read remotely
 
-`resolve_source` SHALL accept an optional `repo` argument of the form `owner/name`, where each part consists of letters, digits, `.`, `_` and `-` and neither part is `.` or `..`; any other string, and any value that is not a string, SHALL be rejected with an error naming the expected form. A JSON `null` SHALL be treated as `repo` not given. When `repo` is given, the system SHALL request `https://github.com/<owner>/<name>` anonymously through the same guarded HTTP client as every other fetch. When that request returns a 2xx status, the system SHALL list the repository page as a `repoReadme` source and SHALL NOT look for a local copy. When it returns any other status or fails, the system SHALL look for local copies of that repository and list each one found as a `localCopy` source. When `repo` is not given, the system SHALL NOT look for local copies and its output SHALL be the same as before this capability existed.
+`resolve_source` SHALL accept an optional `repo` argument of the form `owner/name`, and its input schema SHALL declare `repo` as a string or null, where each part consists of letters, digits, `.`, `_` and `-` and neither part is `.` or `..`; any other string, and any value that is not a string, SHALL be rejected with an error naming the expected form. A JSON `null` SHALL be treated as `repo` not given. When `repo` is given, the system SHALL request `https://github.com/<owner>/<name>` anonymously through the same guarded HTTP client as every other fetch. When that request returns a 2xx status, the system SHALL list the repository page as a `repoReadme` source and SHALL NOT look for a local copy. When it returns any other status or fails, the system SHALL look for local copies of that repository and list each one found as a `localCopy` source. When `repo` is not given, the system SHALL NOT look for local copies and its output SHALL be the same as before this capability existed.
 
 #### Scenario: A readable repository is not replaced by a local copy
 
@@ -80,18 +80,22 @@ In every row a local copy of `example-org/private-tools` exists, `resolve_source
 - **WHEN** `resolve_source` is called with `repo` = `example-org/private-tools`, and `fetch_docs` with each listed address followed by `README.md`
 - **THEN** both copies are listed with their own addresses, and each address reads its own `README.md`
 
+##### Example: repo in the schema
+
+- **GIVEN** the tool definitions the server lists
+- **WHEN** the `repo` property of `resolve_source`'s input schema is read
+- **THEN** its type allows a string and null
+
 
 <!-- @trace
-source: idd-64-fix7
+source: idd-64-fix8
 updated: 2026-12-18
 code:
   - README.md
-  - Sources/CheLiveDocsMCP/GitInfo.swift
+  - Sources/CheLiveDocsMCP/Server.swift
   - Sources/LiveDocsCore/GitConfig.swift
   - Sources/LiveDocsCore/LocalCopy.swift
-  - Tests/CheLiveDocsMCPTests/GitInfoTests.swift
   - Tests/CheLiveDocsMCPTests/LocalCopyToolTests.swift
-  - Tests/LiveDocsCoreTests/LocalCopyEngineTests.swift
   - Tests/LiveDocsCoreTests/LocalCopyTests.swift
 -->
 
@@ -167,7 +171,7 @@ code:
 ---
 ### Requirement: Clones are found only under roots the user listed
 
-When no installed plugin of the repository is found, the system SHALL look for git clones of it only under the directories listed in the clone-roots file: `$XDG_CONFIG_HOME/livedocs/clone-roots`, or `~/.config/livedocs/clone-roots` when `XDG_CONFIG_HOME` is not set. The file SHALL hold one directory per line — a line ends at a line feed (U+000A), a carriage return right before it is dropped, and every other character, U+2028 LINE SEPARATOR included, belongs to the line — used as written (spaces and tabs are part of the name, nothing is trimmed); lines that are empty or hold only spaces and tabs, lines starting with `#`, and lines holding a NUL character (which a system call would cut short) SHALL be ignored, the last before any file-system call; a leading `~/` SHALL be expanded to the home directory (a line that is only `~` is not expanded); a line that is not an absolute path after expansion SHALL be ignored. A listed directory SHALL count as a clone when it contains a `.git` entry that is a directory and not a symbolic link; otherwise each of its direct subdirectories, including those whose names start with `.`, SHALL count when it contains such a `.git` directory and its real path, compared byte for byte, is a direct child of the listed directory's real path, so that a symbolic link inside a listed directory never leads to a clone elsewhere; no deeper directory SHALL be searched. A clone whose `.git/config` is a symbolic link, is not a regular file, or holds more than 1,000,000 bytes SHALL NOT be used. The `origin` remote SHALL be read from `.git/config` following git's configuration syntax: section names and keys compared case-insensitively, the subsection name `origin` exactly, blanks at the start of a value skipped (also after a continued line), quoted values unquoted, the escapes `\"`, `\\`, `\n`, `\t` and `\b` (a backspace character) applied, a line ending in `\` continued, comments after `#` or `;` outside quotes ignored, and a UTF-8 byte order mark at the start of the file ignored. A clone whose `origin` has more than one `url` SHALL NOT be used: git fetches from the first, so which repository the clone holds is not certain. A clone SHALL match when that url names the host `github.com` (compared case-insensitively) in one of three forms — `https://` or `ssh://` with optional user information made only of letters, digits and `-._~!$&'()*+,;=:%`, and an optional port made of digits only, or `git@github.com:` — followed by `<owner>/<name>` with or without `.git`, and `<owner>/<name>` equals the looked-up repository compared case-insensitively; any other scheme or host SHALL NOT match. When the clone-roots file does not exist, the system SHALL NOT look for clones anywhere. A clone whose real path is the home directory or contains it SHALL NOT be used, so that listing the home directory never makes the whole home readable. When several clones match, the first SHALL be taken in file order, then in name order of the subdirectories. The root of a clone SHALL be the real path validated when the clone was found, its `.git/config` SHALL be read through that real path, and a clone whose path no longer resolves to that real path after the read SHALL NOT be used. A directory that another local process replaces while a call is running is outside what this requirement guards.
+When no installed plugin of the repository is found, the system SHALL look for git clones of it only under the directories listed in the clone-roots file: `$XDG_CONFIG_HOME/livedocs/clone-roots`, or `~/.config/livedocs/clone-roots` when `XDG_CONFIG_HOME` is not set or is not an absolute path. The file SHALL hold one directory per line — a line ends at a line feed (U+000A), a carriage return right before it is dropped, and every other character, U+2028 LINE SEPARATOR included, belongs to the line — used as written (spaces and tabs are part of the name, nothing is trimmed); lines that are empty or hold only spaces and tabs, lines starting with `#`, and lines holding a NUL character (which a system call would cut short) SHALL be ignored, the last before any file-system call; a leading `~/` (the bytes `~` and `/`) SHALL be expanded to the home directory (a line that is only `~` is not expanded), and whether a line starts with `#` or `/` SHALL be judged by its first byte; a line that is not an absolute path after expansion SHALL be ignored. A listed directory SHALL count as a clone when it contains a `.git` entry that is a directory and not a symbolic link; otherwise each of its direct subdirectories, including those whose names start with `.`, SHALL count when it contains such a `.git` directory and its real path, compared byte for byte, is a direct child of the listed directory's real path, so that a symbolic link inside a listed directory never leads to a clone elsewhere; no deeper directory SHALL be searched. A clone whose `.git/config` is a symbolic link, is not a regular file, or holds more than 1,000,000 bytes SHALL NOT be used. The `origin` remote SHALL be read from `.git/config` following git's configuration syntax: section names and keys compared case-insensitively, the subsection name `origin` exactly (a quoted subsection is followed directly by `]`, as git requires), blanks at the start of a value skipped (also after a continued line), quoted values unquoted, the escapes `\"`, `\\`, `\n`, `\t` and `\b` (a backspace character) applied, a line ending in `\` continued, comments after `#` or `;` outside quotes ignored, and a UTF-8 byte order mark at the start of the file ignored. A clone whose `origin` has more than one `url` SHALL NOT be used: git fetches from the first, so which repository the clone holds is not certain. A clone SHALL match when that url names the host `github.com` (compared case-insensitively) in one of three forms — `https://` or `ssh://` with optional user information made only of letters, digits and `-._~!$&'()*+,;=:%`, and an optional port made of digits only, or `git@github.com:` — followed by `<owner>/<name>` with or without `.git`, and `<owner>/<name>` equals the looked-up repository compared case-insensitively; any other scheme or host SHALL NOT match. When the clone-roots file does not exist, or its path holds a NUL character, the system SHALL NOT look for clones anywhere. A clone whose real path is the home directory or contains it SHALL NOT be used, so that listing the home directory never makes the whole home readable. When several clones match, the first SHALL be taken in file order, then in name order of the subdirectories. The root of a clone SHALL be the real path validated when the clone was found, its `.git/config` SHALL be read through that real path, and a clone whose path no longer resolves to that real path after the read SHALL NOT be used. A directory that another local process replaces while a call is running is outside what this requirement guards.
 
 #### Scenario: Without a clone-roots file no clone is found
 
@@ -188,6 +192,7 @@ When no installed plugin of the repository is found, the system SHALL look for g
 | `~/code` | the clone's origin is `https://gitlab.com/example-org/private-tools.git` | none |
 | `~` | the home directory itself is a clone of `example-org/private-tools` | none |
 | `~` | the home directory is not a clone; `<home>/private-tools` is | none |
+| `~/` followed by U+0301 and `code` | `<home>/` + U+0301 + `code/private-tools` is a clone | that clone |
 | `<home>` written as an absolute path | the home directory itself is a clone | none |
 | `# roots` and `~/code`, each line ending in CR and LF | `<home>/code/private-tools` is a clone | `<home>/code/private-tools` |
 | `~/code` followed by U+2028 and `x` | `<home>/code/private-tools` and `<home>/code` + U+2028 + `x/private-tools` are both clones | the second |
@@ -218,6 +223,9 @@ When no installed plugin of the repository is found, the system SHALL look for g
 | `url = https://github.com/example-org/other-tools` and then `url = https://github.com/example-org/private-tools` | no |
 | `url = " https://github.com/example-org/private-tools"` (a space inside the quotes) | no |
 | `url = \` continued on the next line by an indented `https://github.com/example-org/private-tools` | yes |
+| `url = https://github.com/example-org/private-tools` under the header `[remote "origin" ]` (a blank after the closing quote) | no |
+| `url = https://github.com/example-org/private-tools` under the header `[remote"origin"]` (no blank before the quote) | no |
+| a valid origin section after a `[core ]` header (a blank before `]`) | no |
 
 ##### Example: clone order
 
@@ -243,18 +251,24 @@ When no installed plugin of the repository is found, the system SHALL look for g
 - **WHEN** the repository's local copies are looked up
 - **THEN** the result is the installed plugin only
 
+##### Example: clone-roots location
+
+| Environment | clone-roots file |
+| --- | --- |
+| `HOME=/h`, `XDG_CONFIG_HOME=/x` | `/x/livedocs/clone-roots` |
+| `HOME=/h`, no `XDG_CONFIG_HOME` | `/h/.config/livedocs/clone-roots` |
+| `HOME=/h`, `XDG_CONFIG_HOME=relative` | `/h/.config/livedocs/clone-roots` |
+
 
 <!-- @trace
-source: idd-64-fix7
+source: idd-64-fix8
 updated: 2026-12-18
 code:
   - README.md
-  - Sources/CheLiveDocsMCP/GitInfo.swift
+  - Sources/CheLiveDocsMCP/Server.swift
   - Sources/LiveDocsCore/GitConfig.swift
   - Sources/LiveDocsCore/LocalCopy.swift
-  - Tests/CheLiveDocsMCPTests/GitInfoTests.swift
   - Tests/CheLiveDocsMCPTests/LocalCopyToolTests.swift
-  - Tests/LiveDocsCoreTests/LocalCopyEngineTests.swift
   - Tests/LiveDocsCoreTests/LocalCopyTests.swift
 -->
 
@@ -362,7 +376,7 @@ code:
 ---
 ### Requirement: fetch_docs reads a local copy only inside its root
 
-`fetch_docs` SHALL accept the addresses `local+plugin://<plugin>@<marketplace>/<relative path>` and `local+clone://<owner>/<name>/<relative path>`. For each request it SHALL locate the copy again (the installed plugin named, or the clone of the repository named under the clone-roots) and SHALL NOT read any path that was not reached through that copy's root. A plugin address SHALL be accepted only for an installed plugin whose source repository its marketplace's records give, whether or not that repository can be read remotely; reading SHALL make no network request. The real path of the target, with every symbolic link resolved, SHALL be the root or lie inside the root, compared byte for byte; a path whose real path lies outside the root, directly or through a symbolic link, SHALL be refused. A chain of links that passes outside the root and ends inside it reads the file it ends at, which is inside the root. A path any of whose `/`-separated components has `.` as its first byte — in the request, or in the real path of the target relative to the root — SHALL be refused, so that `.git` (whose configuration can hold credentials in a remote URL), `.env` and similar files are never read. The check and the read SHALL concern the same file: the target SHALL be opened without following a symbolic link in its last component and without waiting on a special file, and the path of the opened file SHALL again be the root or lie inside it and be free of components whose first byte is `.`, or the request is refused. Only a regular file or a directory SHALL be read; any other kind of file SHALL be refused. A path holding a NUL character SHALL be refused as malformed. A file SHALL be read up to 10,000,000 bytes plus one, and a file holding more than 10,000,000 bytes SHALL be refused. A file that is not valid UTF-8 SHALL be refused. A readable file's content SHALL pass through the same sanitization and byte truncation as fetched web content. When the target is a directory, the result SHALL be the names of its entries one level deep, sorted, with a trailing `/` on entries that are directories themselves (a symbolic link is listed without `/` and not followed), without names whose first byte is `.`, without names holding a control character (U+0000 to U+001F, or U+007F) or a line or paragraph separator (U+2028, U+2029) — which are counted on a line of their own — and at most 500 names followed by a line giving how many names were not listed. In a plugin address the first `/` byte (0x2F) after the scheme ends the copy part; in a clone address the second `/` byte after the scheme does. An address without that `/` byte SHALL be refused as malformed; a copy's root is addressed with that `/` and an empty path. Addresses are cut at bytes, so a path whose first name starts with a combining mark is read like any other. An address for a copy that cannot be found SHALL be refused with an error naming the address. Addresses with any other scheme SHALL keep the existing behavior.
+`fetch_docs` SHALL accept the addresses `local+plugin://<plugin>@<marketplace>/<relative path>` and `local+clone://<owner>/<name>/<relative path>`. For each request it SHALL locate the copy again (the installed plugin named, or the clone of the repository named under the clone-roots) and SHALL NOT read any path that was not reached through that copy's root. A plugin address SHALL be accepted only for an installed plugin whose source repository its marketplace's records give, whether or not that repository can be read remotely; reading SHALL make no network request. The real path of the target, with every symbolic link resolved, SHALL be the root or lie inside the root, compared byte for byte; a path whose real path lies outside the root, directly or through a symbolic link, SHALL be refused. A chain of links that passes outside the root and ends inside it reads the file it ends at, which is inside the root. A path any of whose `/`-separated components has `.` as its first byte — in the request, or in the real path of the target relative to the root — SHALL be refused, so that `.git` (whose configuration can hold credentials in a remote URL), `.env` and similar files are never read. The check and the read SHALL concern the same file: the target SHALL be opened without following a symbolic link in its last component and without waiting on a special file, and the path of the opened file SHALL again be the root or lie inside it and be free of components whose first byte is `.`, or the request is refused. Only a regular file or a directory SHALL be read; any other kind of file SHALL be refused. An address holding a NUL character SHALL be refused as malformed before any copy is looked up. A file SHALL be read up to 10,000,000 bytes plus one, and a file holding more than 10,000,000 bytes SHALL be refused. A file that is not valid UTF-8 SHALL be refused. A readable file's content SHALL pass through the same sanitization and byte truncation as fetched web content. When the target is a directory, the result SHALL be the names of its entries one level deep, sorted, with a trailing `/` on entries that are directories themselves (a symbolic link is listed without `/` and not followed), without names whose first byte is `.`, without names that hold a control character (U+0000 to U+001F, or U+007F) or a line or paragraph separator (U+2028, U+2029), or that the sanitization of fetched content would change — such names are counted on a line of their own, so that every listed name reads back the same entry — and at most 500 names followed by a line giving how many names were not listed. In a plugin address the first `/` byte (0x2F) after the scheme ends the copy part; in a clone address the second `/` byte after the scheme does. An address without that `/` byte SHALL be refused as malformed; a copy's root is addressed with that `/` and an empty path. Addresses are cut at bytes, so a path whose first name starts with a combining mark is read like any other. An address for a copy that cannot be found SHALL be refused with an error naming the address. Addresses with any other scheme SHALL keep the existing behavior.
 
 #### Scenario: Paths that leave the copy are refused
 
@@ -452,20 +466,30 @@ code:
 
 - **GIVEN** a directory `odd/` in the copy holding `a.md` and a file whose name holds a line feed
 - **WHEN** `fetch_docs` is given the address of `odd/`
-- **THEN** the result is `a.md` and then the line `(1 entry with a control character in its name not listed)`
+- **THEN** the result is `a.md` and then the line `(1 entry not listed: its name cannot be shown as written)`
+
+##### Example: names the sanitization would change
+
+- **GIVEN** a directory `odd/` in the copy holding `a.md` and a file whose name holds U+202E RIGHT-TO-LEFT OVERRIDE
+- **WHEN** `fetch_docs` is given the address of `odd/`
+- **THEN** the result is `a.md` and then the line `(1 entry not listed: its name cannot be shown as written)`
+
+##### Example: NUL before lookup
+
+- **GIVEN** no installed plugin `missing-plugin@example-market`
+- **WHEN** `fetch_docs` is given `local+plugin://missing-plugin@example-market/a` followed by a NUL character
+- **THEN** the request is refused as malformed, not as an unknown copy
 
 
 <!-- @trace
-source: idd-64-fix7
+source: idd-64-fix8
 updated: 2026-12-18
 code:
   - README.md
-  - Sources/CheLiveDocsMCP/GitInfo.swift
+  - Sources/CheLiveDocsMCP/Server.swift
   - Sources/LiveDocsCore/GitConfig.swift
   - Sources/LiveDocsCore/LocalCopy.swift
-  - Tests/CheLiveDocsMCPTests/GitInfoTests.swift
   - Tests/CheLiveDocsMCPTests/LocalCopyToolTests.swift
-  - Tests/LiveDocsCoreTests/LocalCopyEngineTests.swift
   - Tests/LiveDocsCoreTests/LocalCopyTests.swift
 -->
 
