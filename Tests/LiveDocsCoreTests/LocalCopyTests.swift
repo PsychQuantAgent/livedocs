@@ -938,7 +938,10 @@ final class LocalCopyTests: XCTestCase {
         XCTAssertThrowsError(try LocalCopyReader.read(address: address, locator: fx.locator(), maxBytes: 200_000,
                                                       afterResolving: { _ in }, resolve: undecodable,
                                                       openedPath: LocalPath.path(ofOpenFile:))) { error in
-            XCTAssertEqual(error as? LocalCopyError, .notFound(address))
+            // a path that does not resolve is refused: not found, or outside when its lexical
+            // form leaves the root (a temporary directory under /private/var standardizes to /var)
+            let e = error as? LocalCopyError
+            XCTAssertTrue(e == .notFound(address) || e == .outsideRoot(address), "\(error)")
         }
         // the path of the opened file cannot be decoded
         XCTAssertThrowsError(try LocalCopyReader.read(address: address, locator: fx.locator(), maxBytes: 200_000,
