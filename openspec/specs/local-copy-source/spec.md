@@ -8,7 +8,7 @@ When a GitHub repository cannot be read anonymously (typically because it is pri
 
 ### Requirement: Local copies are listed only for a named repository that cannot be read remotely
 
-`resolve_source` SHALL accept an optional `repo` argument of the form `owner/name`, and its input schema SHALL declare `repo` as a string or null, where each part consists of letters, digits, `.`, `_` and `-` and neither part is `.` or `..`; any other string, and any value that is not a string, SHALL be rejected with an error naming the expected form. A JSON `null` SHALL be treated as `repo` not given. When `repo` is given, the system SHALL request `https://github.com/<owner>/<name>` anonymously through the same guarded HTTP client as every other fetch. When that request returns a 2xx status, the system SHALL list the repository page as a `repoReadme` source and SHALL NOT look for a local copy. When it returns any other status or fails, the system SHALL look for local copies of that repository and list each one found as a `localCopy` source. When `repo` is not given, the system SHALL NOT look for local copies and its output SHALL be the same as before this capability existed.
+`resolve_source` SHALL accept an optional `repo` argument of the form `owner/name`, and its input schema SHALL declare `repo` as a string or null, where each part consists of letters, digits, `.`, `_` and `-` and neither part is `.` or `..`; any other string, and any value that is not a string, SHALL be rejected with an error naming the expected form. A JSON `null` SHALL be treated as `repo` not given. When `repo` is given, the system SHALL request `https://github.com/<owner>/<name>` anonymously through the same guarded HTTP client as every other fetch. That client SHALL neither store nor send cookies and SHALL use no stored credentials, so that no request it makes, the probe included, carries an `Authorization` or `Cookie` header its caller did not set. When that request returns a 2xx status, the system SHALL list the repository page as a `repoReadme` source and SHALL NOT look for a local copy. When it returns any other status or fails, the system SHALL look for local copies of that repository and list each one found as a `localCopy` source. When `repo` is not given, the system SHALL NOT look for local copies and its output SHALL be the same as before this capability existed.
 
 #### Scenario: A readable repository is not replaced by a local copy
 
@@ -86,16 +86,22 @@ In every row a local copy of `example-org/private-tools` exists, `resolve_source
 - **WHEN** the `repo` property of `resolve_source`'s input schema is read
 - **THEN** its type allows a string and null
 
+##### Example: anonymous client
+
+- **GIVEN** the guarded HTTP client the server uses
+- **WHEN** its session configuration is read, and a GET without headers is made through it to a stub transport
+- **THEN** cookies are neither stored nor sent, no credential storage is set, and the request reaches the transport with the header `User-Agent` only
+
 
 <!-- @trace
-source: idd-64-fix8
-updated: 2026-12-18
+source: idd-64-fix14
+updated: 2026-12-19
 code:
-  - README.md
-  - Sources/CheLiveDocsMCP/Server.swift
-  - Sources/LiveDocsCore/GitConfig.swift
+  - Sources/CheLiveDocsMCP/GitInfo.swift
+  - Sources/LiveDocsCore/HTTPClient.swift
   - Sources/LiveDocsCore/LocalCopy.swift
-  - Tests/CheLiveDocsMCPTests/LocalCopyToolTests.swift
+  - Tests/CheLiveDocsMCPTests/GitInfoTests.swift
+  - Tests/LiveDocsCoreTests/LocalCopyEngineTests.swift
   - Tests/LiveDocsCoreTests/LocalCopyTests.swift
 -->
 
@@ -178,7 +184,7 @@ code:
 ---
 ### Requirement: Clones are found only under roots the user listed
 
-When no installed plugin of the repository is found, the system SHALL look for git clones of it only under the directories listed in the clone-roots file: `$XDG_CONFIG_HOME/livedocs/clone-roots`, or `~/.config/livedocs/clone-roots` when `XDG_CONFIG_HOME` is not set or is not an absolute path. The file SHALL hold one directory per line — a line ends at a line feed (U+000A), a carriage return right before it is dropped, and every other character, U+2028 LINE SEPARATOR included, belongs to the line — used as written (spaces and tabs are part of the name, nothing is trimmed); lines that are empty or hold only spaces and tabs, lines starting with `#`, and lines holding a NUL character (which a system call would cut short) SHALL be ignored, the last before any file-system call; a leading `~/` (the bytes `~` and `/`) SHALL be expanded to the home directory (a line that is only `~` is not expanded), and whether a line starts with `#` or `/` SHALL be judged by its first byte; a line that is not an absolute path after expansion SHALL be ignored. A listed directory SHALL count as a clone when it contains a `.git` entry that is a directory and not a symbolic link; otherwise each of its direct subdirectories, including those whose names start with `.`, SHALL count when it contains such a `.git` directory and its real path, compared byte for byte, is a direct child of the listed directory's real path, so that a symbolic link inside a listed directory never leads to a clone elsewhere; no deeper directory SHALL be searched. A clone whose `.git/config` is a symbolic link, is not a regular file, or holds more than 1,000,000 bytes SHALL NOT be used. The `origin` remote SHALL be read from `.git/config` as bytes, so that bytes outside ASCII (a comment written in another encoding, for one) do not make the file invalid, following git's configuration syntax: a carriage return that is not followed by a line feed counted as a blank at the start of a line, between a section name and its quoted subsection, and in a value, but not after a key, where only spaces and tabs are blanks (other control characters, a form feed included, are not blanks), section names and keys compared case-insensitively, a section name holding a dot before a quoted subsection split as git splits it (the part before the first dot is the section; the rest of the name, lowercased, then a dot and the quoted subsection, is the subsection, so that `[remote.x "origin"]` is the remote `x.origin`), a key followed only by the end of its line or by `=` (anything else after it, a comment included, makes the file invalid), the subsection name `origin` exactly (a quoted subsection is followed directly by `]`, as git requires), blanks at the start of a value skipped (also after a continued line), quoted values unquoted, the escapes `\"`, `\\`, `\n`, `\t` and `\b` (a backspace character) applied, a line ending in `\` continued, comments after `#` or `;` outside quotes ignored, and a UTF-8 byte order mark at the start of the file ignored. A clone whose `origin` has more than one `url` SHALL NOT be used: git fetches from the first, so which repository the clone holds is not certain. A clone SHALL match when that url names the host `github.com` (compared case-insensitively) in one of three forms — `https://` or `ssh://` with optional user information made only of letters, digits and `-._~!$&'()*+,;=:%`, and an optional port made of digits only, or `git@github.com:` — followed by `<owner>/<name>` with or without `.git` and nothing after it (a trailing `/` does not match), and `<owner>/<name>` equals the looked-up repository compared case-insensitively; any other scheme or host SHALL NOT match. When the clone-roots file does not exist, or its path holds a NUL character, the system SHALL NOT look for clones anywhere. A clone whose real path is the home directory or contains it SHALL NOT be used, so that listing the home directory never makes the whole home readable; when the home directory's path holds a NUL character, or the home directory exists but its real path cannot be told, no clone SHALL be used, and the home directory's path SHALL NOT be passed to any file-system call while it holds a NUL character. When several clones match, the first SHALL be taken in file order, then in the order of the subdirectories' names compared byte for byte as UTF-8 (not as Unicode text, under which two spellings of one name compare equal). The root of a clone SHALL be the real path validated when the clone was found, its `.git/config` SHALL be read through that real path, and a clone whose path no longer resolves to that real path after the read SHALL NOT be used. A directory that another local process replaces while a call is running is outside what this requirement guards.
+When no installed plugin of the repository is found, the system SHALL look for git clones of it only under the directories listed in the clone-roots file: `$XDG_CONFIG_HOME/livedocs/clone-roots`, or `~/.config/livedocs/clone-roots` when `XDG_CONFIG_HOME` is not set or is not an absolute path. The file SHALL hold one directory per line — a line ends at a line feed (U+000A), a carriage return right before it is dropped, and every other character, U+2028 LINE SEPARATOR included, belongs to the line — used as written (spaces and tabs are part of the name, nothing is trimmed); lines that are empty or hold only spaces and tabs, lines starting with `#`, and lines holding a NUL character (which a system call would cut short) SHALL be ignored, the last before any file-system call; a leading `~/` (the bytes `~` and `/`) SHALL be expanded to the home directory (a line that is only `~` is not expanded), and whether a line starts with `#` or `/` SHALL be judged by its first byte; a line that is not an absolute path after expansion SHALL be ignored. A listed directory SHALL count as a clone when it contains a `.git` entry that is a directory and not a symbolic link; otherwise each of its direct subdirectories, including those whose names start with `.`, SHALL count when it contains such a `.git` directory and its real path, compared byte for byte, is a direct child of the listed directory's real path, so that a symbolic link inside a listed directory never leads to a clone elsewhere; no deeper directory SHALL be searched. A clone whose `.git/config` is a symbolic link, is not a regular file, or holds more than 1,000,000 bytes SHALL NOT be used. The `origin` remote SHALL be read from `.git/config` as bytes, so that bytes outside ASCII (a comment written in another encoding, for one) do not make the file invalid, following git's configuration syntax: a carriage return that is not followed by a line feed counted as a blank at the start of a line, between a section name and its quoted subsection, and in a value, but not after a key, where only spaces and tabs are blanks (other control characters, a form feed included, are not blanks), section names and keys compared case-insensitively, a section name holding a dot before a quoted subsection split as git splits it (the part before the first dot is the section; the rest of the name, lowercased, then a dot and the quoted subsection, is the subsection, so that `[remote.x "origin"]` is the remote `x.origin`), a key followed only by the end of its line or by `=` (anything else after it, a comment included, makes the file invalid), the subsection name `origin` exactly (a quoted subsection is followed directly by `]`, as git requires), blanks at the start of a value skipped (also after a continued line), quoted values unquoted, the escapes `\"`, `\\`, `\n`, `\t` and `\b` (a backspace character) applied, a line ending in `\` continued, comments after `#` or `;` outside quotes ignored, and a UTF-8 byte order mark at the start of the file ignored. A clone whose `origin` has more than one `url` SHALL NOT be used: git fetches from the first, so which repository the clone holds is not certain. A clone SHALL match when that url names the host `github.com` (compared case-insensitively) in one of three forms — `https://` or `ssh://` with optional user information made only of letters, digits and `-._~!$&'()*+,;=:%`, and an optional port made of digits only, or `git@` followed by the host and `:`, the account `git` written exactly so — followed by `<owner>/<name>` with or without `.git` and nothing after it (a trailing `/` does not match), and `<owner>/<name>` equals the looked-up repository compared case-insensitively; any other scheme or host SHALL NOT match. When the clone-roots file does not exist, or its path holds a NUL character, the system SHALL NOT look for clones anywhere. A clone whose real path is the home directory or contains it SHALL NOT be used, so that listing the home directory never makes the whole home readable; when the home directory's path holds a NUL character, or its real path cannot be told while no entry on its path is known to be missing (any failure other than a missing entry, a directory that cannot be searched for one, counts as not knowing), no clone SHALL be used, and the home directory's path SHALL NOT be passed to any file-system call while it holds a NUL character. When several clones match, the first SHALL be taken in file order, then in the order of the subdirectories' names compared byte for byte as UTF-8 (not as Unicode text, under which two spellings of one name compare equal). The root of a clone SHALL be the real path validated when the clone was found, its `.git/config` SHALL be read through that real path, and a clone whose path no longer resolves to that real path after the read SHALL NOT be used. A directory that another local process replaces while a call is running is outside what this requirement guards.
 
 #### Scenario: Without a clone-roots file no clone is found
 
@@ -210,6 +216,9 @@ When no installed plugin of the repository is found, the system SHALL look for g
 | `~/code` | `<home>/code/private-tools/.git` is a symbolic link to a `.git` directory | none |
 | `~/code` | the clone's config writes `[Remote "origin"]` and a quoted url with a trailing comment | `<home>/code/private-tools` |
 | `~/code` | the clone's origin is `git://github.com/example-org/private-tools.git` | none |
+| `~/code` | the clone's origin is `GIT@github.com:example-org/private-tools.git` | none |
+| `~/code` | the clone's origin is `git@GitHub.com:example-org/private-tools.git` | `<home>/code/private-tools` |
+| `~/code` | the clone's origin is `git@github`, the byte `0x0E`, `com:example-org/private-tools.git` | none |
 | `~/code` | the clone's origin is `https://github.com/example-org/private-tools/` (a trailing `/`) | none |
 | `~/code` | the clone's origin is `https://github.com.example.net/example-org/private-tools` | none |
 | `~/code` | the clone's origin is `https://github.com:x/example-org/private-tools` (a port that is not digits) | none |
@@ -298,25 +307,32 @@ For each row, `git config -f <file> --name-only --list` names the same key.
 
 ##### Example: home that cannot be placed
 
-- **GIVEN** a locator whose home directory path holds a NUL character, and a clone-roots file listing, by absolute path, a directory that holds a clone of `example-org/private-tools`
-- **WHEN** a clone of `example-org/private-tools` is looked up
-- **THEN** no clone is found
+In every row the clone-roots file lists, by absolute path, a directory that holds a clone of `example-org/private-tools`, outside the home directory.
+
+| Home directory of the locator | Found clone |
+| --- | --- |
+| an existing directory | the clone |
+| a path that does not exist | the clone |
+| a path holding a NUL character | none |
+| a directory inside a directory the server cannot search | none |
 
 
 <!-- @trace
-source: idd-64-fix13
+source: idd-64-fix14
 updated: 2026-12-19
 code:
   - Sources/CheLiveDocsMCP/GitInfo.swift
+  - Sources/LiveDocsCore/HTTPClient.swift
   - Sources/LiveDocsCore/LocalCopy.swift
   - Tests/CheLiveDocsMCPTests/GitInfoTests.swift
+  - Tests/LiveDocsCoreTests/LocalCopyEngineTests.swift
   - Tests/LiveDocsCoreTests/LocalCopyTests.swift
 -->
 
 ---
 ### Requirement: A local-copy source states which copy it is and the remote as of the last sync
 
-A `localCopy` source SHALL report, beside the fields every source has, which copy it is and its version, and the remote's state as of the last sync, determined from local data only and without network access. For an installed plugin: the copy is `<plugin>@<marketplace>`, its version is the installed version, the remote version is the version the marketplace's local plugin list gives for that plugin, and the remote is newer when that version is greater when compared as dot-separated numbers of any size (each part by its value, leading zeros ignored, with no upper limit). For a clone: the copy is the clone directory, its version is the commit `HEAD` names when that commit exists in the clone (otherwise the version is unknown), and the remote is newer when the upstream of the checked-out branch belongs to the remote `origin` (its remote is `origin` and its ref is under `refs/remotes/origin/`) and `git rev-list --count HEAD..@{upstream}` reports more than zero. What git prints SHALL be taken as written, with only the line feed git ends its output with dropped, so that a branch whose name ends in a character Unicode counts as a blank (U+00A0, for one) is still found. Git SHALL be run only on data of the clone itself: with the clone's own `.git` directory named explicitly so that no other repository is found, without fetching missing objects, without replacement objects (`refs/replace/`), without the user's global or system git configuration, and with an environment holding only `PATH`, `HOME`, `TMPDIR`, the locale variables and the git variables this capability sets, so that no inherited git variable reaches it. Git SHALL NOT be run at all for a partial clone (a clone whose configuration sets `promisor` or `partialclonefilter` on a remote, or names `extensions.partialClone`), for a clone whose configuration contains an `include` or `includeIf` section, for a clone whose object store lists alternates (`.git/objects/info/alternates` or `.git/objects/info/http-alternates`), for a clone whose `.git` holds a `commondir` file (which points git at another repository's data), for a clone whose configuration has an `extensions.worktreeConfig` entry with any value, false included, or whose `.git` holds `config.worktree`, or for a clone whose `.git` contains a symbolic link anywhere, an entry that cannot be read or whose kind cannot be told, or more than 100,000 entries; the version and remote state of such a clone are unknown. When the remote state cannot be determined (no marketplace version, no upstream, an upstream that is not a remote-tracking branch of `origin`, a partial clone, a clone with an `include`, alternates, `commondir`, a worktree config or a symbolic link inside `.git`, a `.git` that is not a repository, a version that is not dot-separated numbers), the source SHALL report it as unknown rather than as not newer. The `fidelity` of a `localCopy` source SHALL be `high`.
+A `localCopy` source SHALL report, beside the fields every source has, which copy it is and its version, and the remote's state as of the last sync, determined from local data only and without network access. For an installed plugin: the copy is `<plugin>@<marketplace>`, its version is the installed version, the remote version is the version the marketplace's local plugin list gives for that plugin, and the remote is newer when that version is greater when compared as dot-separated numbers of any size (each part by its value, leading zeros ignored, with no upper limit). For a clone: the copy is the clone directory, its version is the commit `HEAD` names when that commit exists in the clone (otherwise the version is unknown), and the remote is newer when the upstream of the checked-out branch belongs to the remote `origin` (its remote is `origin` and its ref is under `refs/remotes/origin/`) and `git rev-list --count HEAD..@{upstream}` reports more than zero. What git prints SHALL be taken as written, with only the line feed git ends its output with dropped, so that a branch whose name ends in a character Unicode counts as a blank (U+00A0, for one) is still found; the checked-out branch's name SHALL NOT be passed back to git, so that a branch whose name is not valid UTF-8 is handled like any other. Git SHALL be run only on data of the clone itself: with the clone's own `.git` directory named explicitly so that no other repository is found, without fetching missing objects, without replacement objects (`refs/replace/`), without the user's global or system git configuration, and with an environment holding only `PATH`, `HOME`, `TMPDIR`, the locale variables and the git variables this capability sets, so that no inherited git variable reaches it. Git SHALL NOT be run at all for a partial clone (a clone whose configuration sets `promisor` or `partialclonefilter` on a remote, or names `extensions.partialClone`), for a clone whose configuration contains an `include` or `includeIf` section, for a clone whose object store lists alternates (`.git/objects/info/alternates` or `.git/objects/info/http-alternates`), for a clone whose `.git` holds a `commondir` file (which points git at another repository's data), for a clone whose configuration has an `extensions.worktreeConfig` entry with any value, false included, or whose `.git` holds `config.worktree`, or for a clone whose `.git` contains a symbolic link anywhere, an entry that cannot be read or whose kind cannot be told, or more than 100,000 entries; the version and remote state of such a clone are unknown. When the remote state cannot be determined (no marketplace version, no upstream, an upstream that is not a remote-tracking branch of `origin`, a partial clone, a clone with an `include`, alternates, `commondir`, a worktree config or a symbolic link inside `.git`, a `.git` that is not a repository, a version that is not dot-separated numbers), the source SHALL report it as unknown rather than as not newer. The `fidelity` of a `localCopy` source SHALL be `high`.
 
 #### Scenario: An installed plugin behind its marketplace
 
@@ -352,6 +368,7 @@ A `localCopy` source SHALL report, beside the fields every source has, which cop
 | the local branch `main` | unknown |
 | a branch of the remote `other` whose fetch maps it under `refs/remotes/origin/` | unknown |
 | `origin/main`, two commits ahead, for the checked-out branch `feature` followed by U+00A0 (no branch is named `feature`) | yes |
+| `origin/main`, two commits ahead, for a checked-out branch whose name holds the byte `0xFF` (recorded only in `packed-refs`) | yes |
 | none | unknown |
 
 ##### Example: partial clone
@@ -412,12 +429,14 @@ A `localCopy` source SHALL report, beside the fields every source has, which cop
 
 
 <!-- @trace
-source: idd-64-fix13
+source: idd-64-fix14
 updated: 2026-12-19
 code:
   - Sources/CheLiveDocsMCP/GitInfo.swift
+  - Sources/LiveDocsCore/HTTPClient.swift
   - Sources/LiveDocsCore/LocalCopy.swift
   - Tests/CheLiveDocsMCPTests/GitInfoTests.swift
+  - Tests/LiveDocsCoreTests/LocalCopyEngineTests.swift
   - Tests/LiveDocsCoreTests/LocalCopyTests.swift
 -->
 
@@ -550,24 +569,26 @@ code:
 
 ##### Example: listing that fails partway
 
-- **GIVEN** a directory `references/` in the copy whose reading fails after its first entry
+- **GIVEN** a directory `references/` in the copy whose reading fails right after a name that would be listed has been read
 - **WHEN** `fetch_docs` lists `references/`
 - **THEN** the request is refused and no listing is returned
 
 ##### Example: listing in byte order
 
-- **GIVEN** a directory `order/` in the copy holding `äa.md` (`ä` precomposed, U+00E4) and `a`, U+0308, `x.md`
+- **GIVEN** a directory `order/` in the copy holding `a.md`, the directory `a`, `äa.md` (`ä` precomposed, U+00E4) and `a`, U+0308, `x.md`
 - **WHEN** `fetch_docs` lists `order/`
-- **THEN** the first line is `a`, U+0308, `x.md` and the second is `äa.md`
+- **THEN** the lines are `a.md`, `a/`, `a`, U+0308, `x.md`, and `äa.md`, in that order
 
 
 <!-- @trace
-source: idd-64-fix13
+source: idd-64-fix14
 updated: 2026-12-19
 code:
   - Sources/CheLiveDocsMCP/GitInfo.swift
+  - Sources/LiveDocsCore/HTTPClient.swift
   - Sources/LiveDocsCore/LocalCopy.swift
   - Tests/CheLiveDocsMCPTests/GitInfoTests.swift
+  - Tests/LiveDocsCoreTests/LocalCopyEngineTests.swift
   - Tests/LiveDocsCoreTests/LocalCopyTests.swift
 -->
 
