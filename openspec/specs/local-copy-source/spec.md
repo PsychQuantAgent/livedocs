@@ -102,7 +102,7 @@ code:
 ---
 ### Requirement: Installed plugins are found by repository identity from local records
 
-The system SHALL find installed plugins of a repository only from records already on the machine, without network access: the marketplace list (`known_marketplaces.json`) gives each marketplace's source repository, from a source object with `source` `github` and a `repo`, or with `source` `git` and a GitHub `url` (any other source means no repository); the marketplace's own plugin list (`.claude-plugin/marketplace.json` inside the marketplace's local directory) gives each plugin's source, where the string `.` or a string starting with `./` means the marketplace's repository, any other string means no repository, an object with `source` `github` and a `repo` means that repository, an object with `source` `url` or `git-subdir` and a GitHub `url` means the repository the url names, and any other object means no repository; the installed-plugin record (`installed_plugins.json`) gives each installed plugin's install directory and version. The source repository SHALL be taken from the marketplace's current listing: the installed-plugin record does not name the repository a plugin was installed from, so an installation made before the listing changed that plugin's source is attributed to the new source, and this case cannot be told from local records. Repository identity SHALL be compared as `owner/name`, case-insensitively and exactly, never as a substring of a URL. Paths SHALL be compared byte for byte, never as Unicode-equivalent text. The version SHALL be the one in the installed-plugin record. An install path holding a NUL character SHALL NOT be used, since a system call would read only the part before it. An install directory SHALL be used only when it exists and its real path lies strictly inside the plugin cache directory of those records (the cache directory itself is not an install directory). When a plugin's installed-plugin record lists several installations whose install directories differ, or that share one directory but give different versions, the plugin SHALL yield no local copy, because which installation Claude Code uses in a project is not recorded in a published format. A plugin whose source repository cannot be determined SHALL yield no local copy, for `resolve_source` and for `fetch_docs` alike. An installed-plugin key whose plugin or marketplace part is not made of letters, digits, `.`, `_` and `-` (or is `.` or `..`), and an installed-plugin record without a non-empty string version, SHALL yield no local copy. A plugin whose name appears more than once in its marketplace's plugin list SHALL yield no local copy. A record that is missing, unreadable, or not in the expected shape SHALL yield no local copy and SHALL NOT make `resolve_source` fail.
+The system SHALL find installed plugins of a repository only from records already on the machine, without network access: the marketplace list (`known_marketplaces.json`) gives each marketplace's source repository, from a source object with `source` `github` and a `repo`, or with `source` `git` and a GitHub `url` (any other source means no repository); the marketplace's own plugin list (`.claude-plugin/marketplace.json` inside the marketplace's local directory) gives each plugin's source, where the string `.` or a string starting with the bytes `./` means the marketplace's repository, any other string means no repository, an object with `source` `github` and a `repo` means that repository, an object with `source` `url` or `git-subdir` and a GitHub `url` means the repository the url names, and any other object means no repository; the installed-plugin record (`installed_plugins.json`) gives each installed plugin's install directory and version. The source repository SHALL be taken from the marketplace's current listing: the installed-plugin record does not name the repository a plugin was installed from, so an installation made before the listing changed that plugin's source is attributed to the new source, and this case cannot be told from local records. Repository identity SHALL be compared as `owner/name`, case-insensitively and exactly, never as a substring of a URL. Paths SHALL be compared byte for byte, never as Unicode-equivalent text. The version SHALL be the one in the installed-plugin record. An install path holding a NUL character SHALL NOT be used, since a system call would read only the part before it. An install directory SHALL be used only when it exists and its real path lies strictly inside the plugin cache directory of those records (the cache directory itself is not an install directory). When a plugin's installed-plugin record lists several installations whose install directories differ, or that share one directory but give different versions, the plugin SHALL yield no local copy, because which installation Claude Code uses in a project is not recorded in a published format. A plugin whose source repository cannot be determined SHALL yield no local copy, for `resolve_source` and for `fetch_docs` alike. An installed-plugin key whose plugin or marketplace part is not made of letters, digits, `.`, `_` and `-` (or is `.` or `..`), and an installed-plugin record without a non-empty string version, SHALL yield no local copy. A plugin whose name appears more than once in its marketplace's plugin list SHALL yield no local copy. A record that is missing, unreadable, or not in the expected shape SHALL yield no local copy and SHALL NOT make `resolve_source` fail.
 
 #### Scenario: A plugin from a relative source belongs to its marketplace's repository
 
@@ -121,6 +121,8 @@ The system SHALL find installed plugins of a repository only from records alread
 | `example-org/market` | `example-org/market` | `{"source": "github", "repo": "example-org/docs-repo"}` | no |
 | `example-org/private-tools` | `example-org/private-tools` | `.` | yes |
 | `example-org/private-tools` | `example-org/private-tools` | `plugins/tools` | no |
+| `example-org/private-tools` | `example-org/private-tools` | `./` followed by U+0301 and `plugin` | yes |
+| `example-org/private-tools` | `example-org/market` | `{"source": "url", "url": "https://github.com/example-org/private-tools/"}` (a trailing `/`) | no |
 | `example-org/private-tools` | `example-org/private-tools` | `../tools` | no |
 | `example-org/private-tools` | `example-org/market` | `{"source": "github"}` | no |
 | `example-org/private-tools` | `example-org/market` | `{"source": "npm", "url": "https://github.com/example-org/private-tools"}` | no |
@@ -155,23 +157,18 @@ The system SHALL find installed plugins of a repository only from records alread
 
 
 <!-- @trace
-source: idd-64-fix7
+source: idd-64-fix10
 updated: 2026-12-18
 code:
-  - README.md
-  - Sources/CheLiveDocsMCP/GitInfo.swift
   - Sources/LiveDocsCore/GitConfig.swift
   - Sources/LiveDocsCore/LocalCopy.swift
-  - Tests/CheLiveDocsMCPTests/GitInfoTests.swift
-  - Tests/CheLiveDocsMCPTests/LocalCopyToolTests.swift
-  - Tests/LiveDocsCoreTests/LocalCopyEngineTests.swift
   - Tests/LiveDocsCoreTests/LocalCopyTests.swift
 -->
 
 ---
 ### Requirement: Clones are found only under roots the user listed
 
-When no installed plugin of the repository is found, the system SHALL look for git clones of it only under the directories listed in the clone-roots file: `$XDG_CONFIG_HOME/livedocs/clone-roots`, or `~/.config/livedocs/clone-roots` when `XDG_CONFIG_HOME` is not set or is not an absolute path. The file SHALL hold one directory per line — a line ends at a line feed (U+000A), a carriage return right before it is dropped, and every other character, U+2028 LINE SEPARATOR included, belongs to the line — used as written (spaces and tabs are part of the name, nothing is trimmed); lines that are empty or hold only spaces and tabs, lines starting with `#`, and lines holding a NUL character (which a system call would cut short) SHALL be ignored, the last before any file-system call; a leading `~/` (the bytes `~` and `/`) SHALL be expanded to the home directory (a line that is only `~` is not expanded), and whether a line starts with `#` or `/` SHALL be judged by its first byte; a line that is not an absolute path after expansion SHALL be ignored. A listed directory SHALL count as a clone when it contains a `.git` entry that is a directory and not a symbolic link; otherwise each of its direct subdirectories, including those whose names start with `.`, SHALL count when it contains such a `.git` directory and its real path, compared byte for byte, is a direct child of the listed directory's real path, so that a symbolic link inside a listed directory never leads to a clone elsewhere; no deeper directory SHALL be searched. A clone whose `.git/config` is a symbolic link, is not a regular file, or holds more than 1,000,000 bytes SHALL NOT be used. The `origin` remote SHALL be read from `.git/config` following git's configuration syntax: section names and keys compared case-insensitively, a key followed only by the end of its line or by `=` (anything else after it, a comment included, makes the file invalid), the subsection name `origin` exactly (a quoted subsection is followed directly by `]`, as git requires), blanks at the start of a value skipped (also after a continued line), quoted values unquoted, the escapes `\"`, `\\`, `\n`, `\t` and `\b` (a backspace character) applied, a line ending in `\` continued, comments after `#` or `;` outside quotes ignored, and a UTF-8 byte order mark at the start of the file ignored. A clone whose `origin` has more than one `url` SHALL NOT be used: git fetches from the first, so which repository the clone holds is not certain. A clone SHALL match when that url names the host `github.com` (compared case-insensitively) in one of three forms — `https://` or `ssh://` with optional user information made only of letters, digits and `-._~!$&'()*+,;=:%`, and an optional port made of digits only, or `git@github.com:` — followed by `<owner>/<name>` with or without `.git`, and `<owner>/<name>` equals the looked-up repository compared case-insensitively; any other scheme or host SHALL NOT match. When the clone-roots file does not exist, or its path holds a NUL character, the system SHALL NOT look for clones anywhere. A clone whose real path is the home directory or contains it SHALL NOT be used, so that listing the home directory never makes the whole home readable. When several clones match, the first SHALL be taken in file order, then in name order of the subdirectories. The root of a clone SHALL be the real path validated when the clone was found, its `.git/config` SHALL be read through that real path, and a clone whose path no longer resolves to that real path after the read SHALL NOT be used. A directory that another local process replaces while a call is running is outside what this requirement guards.
+When no installed plugin of the repository is found, the system SHALL look for git clones of it only under the directories listed in the clone-roots file: `$XDG_CONFIG_HOME/livedocs/clone-roots`, or `~/.config/livedocs/clone-roots` when `XDG_CONFIG_HOME` is not set or is not an absolute path. The file SHALL hold one directory per line — a line ends at a line feed (U+000A), a carriage return right before it is dropped, and every other character, U+2028 LINE SEPARATOR included, belongs to the line — used as written (spaces and tabs are part of the name, nothing is trimmed); lines that are empty or hold only spaces and tabs, lines starting with `#`, and lines holding a NUL character (which a system call would cut short) SHALL be ignored, the last before any file-system call; a leading `~/` (the bytes `~` and `/`) SHALL be expanded to the home directory (a line that is only `~` is not expanded), and whether a line starts with `#` or `/` SHALL be judged by its first byte; a line that is not an absolute path after expansion SHALL be ignored. A listed directory SHALL count as a clone when it contains a `.git` entry that is a directory and not a symbolic link; otherwise each of its direct subdirectories, including those whose names start with `.`, SHALL count when it contains such a `.git` directory and its real path, compared byte for byte, is a direct child of the listed directory's real path, so that a symbolic link inside a listed directory never leads to a clone elsewhere; no deeper directory SHALL be searched. A clone whose `.git/config` is a symbolic link, is not a regular file, or holds more than 1,000,000 bytes SHALL NOT be used. The `origin` remote SHALL be read from `.git/config` as bytes, so that bytes outside ASCII (a comment written in another encoding, for one) do not make the file invalid, following git's configuration syntax: section names and keys compared case-insensitively, a key followed only by the end of its line or by `=` (anything else after it, a comment included, makes the file invalid), the subsection name `origin` exactly (a quoted subsection is followed directly by `]`, as git requires), blanks at the start of a value skipped (also after a continued line), quoted values unquoted, the escapes `\"`, `\\`, `\n`, `\t` and `\b` (a backspace character) applied, a line ending in `\` continued, comments after `#` or `;` outside quotes ignored, and a UTF-8 byte order mark at the start of the file ignored. A clone whose `origin` has more than one `url` SHALL NOT be used: git fetches from the first, so which repository the clone holds is not certain. A clone SHALL match when that url names the host `github.com` (compared case-insensitively) in one of three forms — `https://` or `ssh://` with optional user information made only of letters, digits and `-._~!$&'()*+,;=:%`, and an optional port made of digits only, or `git@github.com:` — followed by `<owner>/<name>` with or without `.git` and nothing after it (a trailing `/` does not match), and `<owner>/<name>` equals the looked-up repository compared case-insensitively; any other scheme or host SHALL NOT match. When the clone-roots file does not exist, or its path holds a NUL character, the system SHALL NOT look for clones anywhere. A clone whose real path is the home directory or contains it SHALL NOT be used, so that listing the home directory never makes the whole home readable. When several clones match, the first SHALL be taken in file order, then in name order of the subdirectories. The root of a clone SHALL be the real path validated when the clone was found, its `.git/config` SHALL be read through that real path, and a clone whose path no longer resolves to that real path after the read SHALL NOT be used. A directory that another local process replaces while a call is running is outside what this requirement guards.
 
 #### Scenario: Without a clone-roots file no clone is found
 
@@ -203,6 +200,7 @@ When no installed plugin of the repository is found, the system SHALL look for g
 | `~/code` | `<home>/code/private-tools/.git` is a symbolic link to a `.git` directory | none |
 | `~/code` | the clone's config writes `[Remote "origin"]` and a quoted url with a trailing comment | `<home>/code/private-tools` |
 | `~/code` | the clone's origin is `git://github.com/example-org/private-tools.git` | none |
+| `~/code` | the clone's origin is `https://github.com/example-org/private-tools/` (a trailing `/`) | none |
 | `~/code` | the clone's origin is `https://github.com.example.net/example-org/private-tools` | none |
 | `~/code` | the clone's origin is `https://github.com:x/example-org/private-tools` (a port that is not digits) | none |
 | `~/code` | the clone's `.git/config` is a symbolic link to a config file inside the clone | none |
@@ -227,6 +225,7 @@ When no installed plugin of the repository is found, the system SHALL look for g
 | `url = https://github.com/example-org/private-tools` under the header `[remote"origin"]` (no blank before the quote) | no |
 | a valid origin section after a `[core ]` header (a blank before `]`) | no |
 | a valid origin section, and in `[core]` a key followed directly by a comment (`bare # note`) | no |
+| a valid origin section, and a comment holding the byte `0xE9` (an `é` in Latin-1, not valid UTF-8) | yes |
 
 ##### Example: clone order
 
@@ -262,7 +261,7 @@ When no installed plugin of the repository is found, the system SHALL look for g
 
 
 <!-- @trace
-source: idd-64-fix9
+source: idd-64-fix10
 updated: 2026-12-18
 code:
   - Sources/LiveDocsCore/GitConfig.swift
@@ -492,13 +491,15 @@ code:
 
 ##### Example: path bytes that are not UTF-8
 
-- **GIVEN** the bytes of a path that hold `0xFF`
-- **WHEN** they are taken as a real path
-- **THEN** no path results, so the request that produced them is refused
+| Step whose result cannot be decoded as UTF-8 | Expected |
+| --- | --- |
+| the bytes `/a` followed by `0xFF`, given to the path decoder | no path |
+| the real path of `references/guide.md` | the request is refused and no content is returned |
+| the path of the opened `references/guide.md` | the request is refused and no content is returned |
 
 
 <!-- @trace
-source: idd-64-fix9
+source: idd-64-fix10
 updated: 2026-12-18
 code:
   - Sources/LiveDocsCore/GitConfig.swift
