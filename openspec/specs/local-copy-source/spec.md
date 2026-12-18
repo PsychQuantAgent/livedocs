@@ -95,7 +95,7 @@ code:
 ---
 ### Requirement: Installed plugins are found by repository identity from local records
 
-The system SHALL find installed plugins of a repository only from records already on the machine, without network access: the marketplace list (`known_marketplaces.json`) gives each marketplace's source repository; the marketplace's own plugin list (`.claude-plugin/marketplace.json` inside the marketplace's local directory) gives each plugin's source, where the string `.` or a string starting with `./` means the marketplace's repository, any other string means no repository, and a `github` object means the repository it names; the installed-plugin record (`installed_plugins.json`) gives each installed plugin's install directory and version. Repository identity SHALL be compared as `owner/name`, case-insensitively and exactly, never as a substring of a URL. The version SHALL be the one in the installed-plugin record. An install directory SHALL be used only when it exists and its real path lies strictly inside the plugin cache directory of those records (the cache directory itself is not an install directory). When a plugin's installed-plugin record lists several installations whose install directories differ, the plugin SHALL yield no local copy, because which installation Claude Code uses in a project is not recorded in a published format. A plugin whose source repository cannot be determined SHALL yield no local copy, for `resolve_source` and for `fetch_docs` alike. A record that is missing, unreadable, or not in the expected shape SHALL yield no local copy and SHALL NOT make `resolve_source` fail.
+The system SHALL find installed plugins of a repository only from records already on the machine, without network access: the marketplace list (`known_marketplaces.json`) gives each marketplace's source repository, from a source object with `source` `github` and a `repo`, or with `source` `git` and a GitHub `url` (any other source means no repository); the marketplace's own plugin list (`.claude-plugin/marketplace.json` inside the marketplace's local directory) gives each plugin's source, where the string `.` or a string starting with `./` means the marketplace's repository, any other string means no repository, an object with `source` `github` and a `repo` means that repository, an object with `source` `url` or `git-subdir` and a GitHub `url` means the repository the url names, and any other object means no repository; the installed-plugin record (`installed_plugins.json`) gives each installed plugin's install directory and version. Repository identity SHALL be compared as `owner/name`, case-insensitively and exactly, never as a substring of a URL. The version SHALL be the one in the installed-plugin record. An install directory SHALL be used only when it exists and its real path lies strictly inside the plugin cache directory of those records (the cache directory itself is not an install directory). When a plugin's installed-plugin record lists several installations whose install directories differ, the plugin SHALL yield no local copy, because which installation Claude Code uses in a project is not recorded in a published format. A plugin whose source repository cannot be determined SHALL yield no local copy, for `resolve_source` and for `fetch_docs` alike. An installed-plugin key whose plugin or marketplace part is not made of letters, digits, `.`, `_` and `-` (or is `.` or `..`), and an installed-plugin record without a non-empty string version, SHALL yield no local copy. A record that is missing, unreadable, or not in the expected shape SHALL yield no local copy and SHALL NOT make `resolve_source` fail.
 
 #### Scenario: A plugin from a relative source belongs to its marketplace's repository
 
@@ -115,6 +115,11 @@ The system SHALL find installed plugins of a repository only from records alread
 | `example-org/private-tools` | `example-org/private-tools` | `.` | yes |
 | `example-org/private-tools` | `example-org/private-tools` | `plugins/tools` | no |
 | `example-org/private-tools` | `example-org/private-tools` | `../tools` | no |
+| `example-org/private-tools` | `example-org/market` | `{"source": "github"}` | no |
+| `example-org/private-tools` | `example-org/market` | `{"source": "npm", "url": "https://github.com/example-org/private-tools"}` | no |
+| `example-org/private-tools` | `example-org/market` | `{"source": "git-subdir", "url": "https://github.com/example-org/private-tools.git", "path": "plugin"}` | yes |
+| `example-org/private-tools` | `example-org/market` | `{"source": "url", "url": "https://github.com/example-org/private-tools.git"}` | yes |
+| `example-org/private-tools` | `{"source": "git", "url": "https://github.com/example-org/private-tools.git"}` (the marketplace's source) | `./plugin` | yes |
 
 ##### Example: unreadable records yield no copy
 
@@ -127,21 +132,21 @@ The system SHALL find installed plugins of a repository only from records alread
 | install directory's real path is outside the plugin cache directory | no local copy, no error |
 | install directory is the plugin cache directory itself | no local copy, no error |
 | two installations of the plugin with different install directories | no local copy, no error |
+| the marketplace's source is `{"source": "directory", "path": …}` and the plugin's source is `./plugin` | no local copy, no error |
+| the installed-plugin key is `docs plugin@example-market` (a space in the name) | no local copy, no error |
+| the installed-plugin record has no version | no local copy, no error |
 
 
 <!-- @trace
-source: idd-64-fix1
+source: idd-64-fix2
 updated: 2026-12-18
 code:
   - README.md
   - Sources/CheLiveDocsMCP/GitInfo.swift
-  - Sources/CheLiveDocsMCP/ProcessRunner.swift
-  - Sources/CheLiveDocsMCP/Server.swift
   - Sources/LiveDocsCore/GitConfig.swift
   - Sources/LiveDocsCore/LocalCopy.swift
   - Tests/CheLiveDocsMCPTests/GitInfoTests.swift
   - Tests/CheLiveDocsMCPTests/LocalCopyToolTests.swift
-  - Tests/LiveDocsCoreTests/LocalCopyEngineTests.swift
   - Tests/LiveDocsCoreTests/LocalCopyTests.swift
   - plugins/livedocs/skills/look-up/SKILL.md
 -->
@@ -149,7 +154,7 @@ code:
 ---
 ### Requirement: Clones are found only under roots the user listed
 
-When no installed plugin of the repository is found, the system SHALL look for git clones of it only under the directories listed in the clone-roots file: `$XDG_CONFIG_HOME/livedocs/clone-roots`, or `~/.config/livedocs/clone-roots` when `XDG_CONFIG_HOME` is not set. The file SHALL hold one directory per line; empty lines and lines starting with `#` SHALL be ignored; a leading `~/` SHALL be expanded to the home directory; a line that is not an absolute path after expansion SHALL be ignored. A listed directory SHALL count as a clone when it contains a `.git` entry that is a directory and not a symbolic link; otherwise each of its direct subdirectories, including those whose names start with `.`, SHALL count when it contains such a `.git` directory and its real path is a direct child of the listed directory's real path, so that a symbolic link inside a listed directory never leads to a clone elsewhere; no deeper directory SHALL be searched. The `origin` remote SHALL be read from `.git/config` following git's configuration syntax: section names and keys compared case-insensitively, the subsection name `origin` exactly, quoted values unquoted, comments after `#` or `;` outside quotes ignored, and the last `url` taken. A clone SHALL match when that url names the host `github.com` (compared case-insensitively) in one of three forms — `https://` or `ssh://` with optional user information and port, or `git@github.com:` — followed by `<owner>/<name>` with or without `.git`, and `<owner>/<name>` equals the looked-up repository compared case-insensitively; any other scheme or host SHALL NOT match. When the clone-roots file does not exist, the system SHALL NOT look for clones anywhere. A clone whose real path is the home directory or contains it SHALL NOT be used, so that listing the home directory never makes the whole home readable. When several clones match, the first SHALL be taken in file order, then in name order of the subdirectories.
+When no installed plugin of the repository is found, the system SHALL look for git clones of it only under the directories listed in the clone-roots file: `$XDG_CONFIG_HOME/livedocs/clone-roots`, or `~/.config/livedocs/clone-roots` when `XDG_CONFIG_HOME` is not set. The file SHALL hold one directory per line; empty lines and lines starting with `#` SHALL be ignored; a leading `~/` SHALL be expanded to the home directory; a line that is not an absolute path after expansion SHALL be ignored. A listed directory SHALL count as a clone when it contains a `.git` entry that is a directory and not a symbolic link; otherwise each of its direct subdirectories, including those whose names start with `.`, SHALL count when it contains such a `.git` directory and its real path is a direct child of the listed directory's real path, so that a symbolic link inside a listed directory never leads to a clone elsewhere; no deeper directory SHALL be searched. The `origin` remote SHALL be read from `.git/config` following git's configuration syntax: section names and keys compared case-insensitively, the subsection name `origin` exactly, quoted values unquoted, the escapes `\"`, `\\`, `\n`, `\t` and `\b` (a backspace character) applied, a line ending in `\` continued, comments after `#` or `;` outside quotes ignored, and the last `url` taken. A clone SHALL match when that url names the host `github.com` (compared case-insensitively) in one of three forms — `https://` or `ssh://` with optional user information and port, or `git@github.com:` — followed by `<owner>/<name>` with or without `.git`, and `<owner>/<name>` equals the looked-up repository compared case-insensitively; any other scheme or host SHALL NOT match. When the clone-roots file does not exist, the system SHALL NOT look for clones anywhere. A clone whose real path is the home directory or contains it SHALL NOT be used, so that listing the home directory never makes the whole home readable. When several clones match, the first SHALL be taken in file order, then in name order of the subdirectories. The root of a clone SHALL be the real path validated when the clone was found, its `.git/config` SHALL be read through that real path, and a clone whose path no longer resolves to that real path after the read SHALL NOT be used. A directory that another local process replaces while a call is running is outside what this requirement guards.
 
 #### Scenario: Without a clone-roots file no clone is found
 
@@ -176,6 +181,14 @@ When no installed plugin of the repository is found, the system SHALL look for g
 | `~/code` | the clone's origin is `git://github.com/example-org/private-tools.git` | none |
 | `~/code` | the clone's origin is `https://github.com.example.net/example-org/private-tools` | none |
 
+##### Example: origin values
+
+| `url` line in `[remote "origin"]` | Found clone |
+| --- | --- |
+| `url = "https://github.com/example-org/private-tools.git" # main remote` | yes |
+| `url = https://github.com/example-org/private-\` continued on the next line by `tools` | yes |
+| `url = https://github.com/example-org/private-toolsx\b` (the value ends in a backspace character) | no |
+
 #### Scenario: An installed plugin is preferred to a clone
 
 - **WHEN** both an installed plugin and a clone of the repository exist
@@ -189,18 +202,15 @@ When no installed plugin of the repository is found, the system SHALL look for g
 
 
 <!-- @trace
-source: idd-64-fix1
+source: idd-64-fix2
 updated: 2026-12-18
 code:
   - README.md
   - Sources/CheLiveDocsMCP/GitInfo.swift
-  - Sources/CheLiveDocsMCP/ProcessRunner.swift
-  - Sources/CheLiveDocsMCP/Server.swift
   - Sources/LiveDocsCore/GitConfig.swift
   - Sources/LiveDocsCore/LocalCopy.swift
   - Tests/CheLiveDocsMCPTests/GitInfoTests.swift
   - Tests/CheLiveDocsMCPTests/LocalCopyToolTests.swift
-  - Tests/LiveDocsCoreTests/LocalCopyEngineTests.swift
   - Tests/LiveDocsCoreTests/LocalCopyTests.swift
   - plugins/livedocs/skills/look-up/SKILL.md
 -->
@@ -208,7 +218,7 @@ code:
 ---
 ### Requirement: A local-copy source states which copy it is and the remote as of the last sync
 
-A `localCopy` source SHALL report, beside the fields every source has, which copy it is and its version, and the remote's state as of the last sync, determined from local data only and without network access. For an installed plugin: the copy is `<plugin>@<marketplace>`, its version is the installed version, the remote version is the version the marketplace's local plugin list gives for that plugin, and the remote is newer when that version is greater when compared as dot-separated numbers. For a clone: the copy is the clone directory, its version is the commit `HEAD` names, and the remote is newer when the upstream of the checked-out branch is a remote-tracking branch of `origin` (a ref under `refs/remotes/origin/`) and `git rev-list --count HEAD..@{upstream}` reports more than zero. Git SHALL be run only on data already in the clone: without fetching missing objects, without the user's global or system git configuration, and not at all for a partial clone (a clone whose configuration sets `promisor` on a remote or names `extensions.partialClone`), whose version and remote state are then unknown. When the remote state cannot be determined (no marketplace version, no upstream, an upstream that is not a remote-tracking branch of `origin`, a partial clone, a version that is not dot-separated numbers), the source SHALL report it as unknown rather than as not newer. The `fidelity` of a `localCopy` source SHALL be `high`.
+A `localCopy` source SHALL report, beside the fields every source has, which copy it is and its version, and the remote's state as of the last sync, determined from local data only and without network access. For an installed plugin: the copy is `<plugin>@<marketplace>`, its version is the installed version, the remote version is the version the marketplace's local plugin list gives for that plugin, and the remote is newer when that version is greater when compared as dot-separated numbers. For a clone: the copy is the clone directory, its version is the commit `HEAD` names, and the remote is newer when the upstream of the checked-out branch is a remote-tracking branch of `origin` (a ref under `refs/remotes/origin/`) and `git rev-list --count HEAD..@{upstream}` reports more than zero. Git SHALL be run only on data of the clone itself: with the clone's own `.git` directory named explicitly so that no other repository is found, without fetching missing objects, and without the user's global or system git configuration. Git SHALL NOT be run at all for a partial clone (a clone whose configuration sets `promisor` on a remote or names `extensions.partialClone`), for a clone whose configuration contains an `include` or `includeIf` section, for a clone whose object store lists alternates (`.git/objects/info/alternates`), or for a clone whose `.git` holds a `commondir` file (which points git at another repository's data); the version and remote state of such a clone are unknown. When the remote state cannot be determined (no marketplace version, no upstream, an upstream that is not a remote-tracking branch of `origin`, a partial clone, a clone with an `include`, alternates or `commondir`, a `.git` that is not a repository, a version that is not dot-separated numbers), the source SHALL report it as unknown rather than as not newer. The `fidelity` of a `localCopy` source SHALL be `high`.
 
 #### Scenario: An installed plugin behind its marketplace
 
@@ -248,20 +258,32 @@ A `localCopy` source SHALL report, beside the fields every source has, which cop
 - **WHEN** its local copies are looked up
 - **THEN** the clone is found with version unknown and remote state unknown, and no git command is run
 
+##### Example: data outside the clone
+
+| The listed clone of `example-org/private-tools` | Version and remote state | git run |
+| --- | --- | --- |
+| its `.git/config` has `[include]` with `path = ../shared.config` | unknown | no |
+| its `.git/config` has `[includeIf "gitdir:~/"]` with `path = ../shared.config` | unknown | no |
+| `.git/objects/info/alternates` exists | unknown | no |
+| `.git/commondir` exists | unknown | no |
+
+##### Example: no other repository
+
+- **GIVEN** a git repository with a commit, and inside it a directory whose `.git` is an empty directory
+- **WHEN** the commit `HEAD` names and the upstream count are read for that inner directory
+- **THEN** both are unknown, not the outer repository's (whose branch is two commits behind its `origin`)
+
 
 <!-- @trace
-source: idd-64-fix1
+source: idd-64-fix2
 updated: 2026-12-18
 code:
   - README.md
   - Sources/CheLiveDocsMCP/GitInfo.swift
-  - Sources/CheLiveDocsMCP/ProcessRunner.swift
-  - Sources/CheLiveDocsMCP/Server.swift
   - Sources/LiveDocsCore/GitConfig.swift
   - Sources/LiveDocsCore/LocalCopy.swift
   - Tests/CheLiveDocsMCPTests/GitInfoTests.swift
   - Tests/CheLiveDocsMCPTests/LocalCopyToolTests.swift
-  - Tests/LiveDocsCoreTests/LocalCopyEngineTests.swift
   - Tests/LiveDocsCoreTests/LocalCopyTests.swift
   - plugins/livedocs/skills/look-up/SKILL.md
 -->
@@ -269,7 +291,7 @@ code:
 ---
 ### Requirement: fetch_docs reads a local copy only inside its root
 
-`fetch_docs` SHALL accept the addresses `local+plugin://<plugin>@<marketplace>/<relative path>` and `local+clone://<owner>/<name>/<relative path>`. For each request it SHALL locate the copy again (the installed plugin named, or the clone of the repository named under the clone-roots) and SHALL NOT read any path that was not reached through that copy's root. A plugin address SHALL be accepted only for a plugin that `resolve_source` would list for its source repository, so that a plugin whose source repository cannot be determined is never read. The real path of the target SHALL be the root or lie inside the root; a path that leaves the root, directly or through a symbolic link, SHALL be refused. A path any of whose components starts with `.` — in the request, or in the real path of the target relative to the root — SHALL be refused, so that `.git` (whose configuration can hold credentials in a remote URL), `.env` and similar files are never read. The check and the read SHALL concern the same file: the target SHALL be opened without following a symbolic link in its last component and without waiting on a special file, and the path of the opened file SHALL again be the root or lie inside it and be free of components starting with `.`, or the request is refused. Only a regular file or a directory SHALL be read; any other kind of file SHALL be refused. A file SHALL be read up to 10,000,000 bytes plus one, and a file holding more than 10,000,000 bytes SHALL be refused. A file that is not valid UTF-8 SHALL be refused. A readable file's content SHALL pass through the same sanitization and byte truncation as fetched web content. When the target is a directory, the result SHALL be the names of its entries one level deep, sorted, with a trailing `/` on entries that are directories themselves (a symbolic link is listed without `/` and not followed), without names starting with `.`, and at most 500 names followed by a line giving how many names were not listed. An address for a copy that cannot be found SHALL be refused with an error naming the address. Addresses with any other scheme SHALL keep the existing behavior.
+`fetch_docs` SHALL accept the addresses `local+plugin://<plugin>@<marketplace>/<relative path>` and `local+clone://<owner>/<name>/<relative path>`. For each request it SHALL locate the copy again (the installed plugin named, or the clone of the repository named under the clone-roots) and SHALL NOT read any path that was not reached through that copy's root. A plugin address SHALL be accepted only for an installed plugin whose source repository its marketplace's records give, whether or not that repository can be read remotely; reading SHALL make no network request. The real path of the target SHALL be the root or lie inside the root; a path that leaves the root, directly or through a symbolic link, SHALL be refused. A path any of whose `/`-separated components has `.` as its first byte — in the request, or in the real path of the target relative to the root — SHALL be refused, so that `.git` (whose configuration can hold credentials in a remote URL), `.env` and similar files are never read. The check and the read SHALL concern the same file: the target SHALL be opened without following a symbolic link in its last component and without waiting on a special file, and the path of the opened file SHALL again be the root or lie inside it and be free of components whose first byte is `.`, or the request is refused. Only a regular file or a directory SHALL be read; any other kind of file SHALL be refused. A file SHALL be read up to 10,000,000 bytes plus one, and a file holding more than 10,000,000 bytes SHALL be refused. A file that is not valid UTF-8 SHALL be refused. A readable file's content SHALL pass through the same sanitization and byte truncation as fetched web content. When the target is a directory, the result SHALL be the names of its entries one level deep, sorted, with a trailing `/` on entries that are directories themselves (a symbolic link is listed without `/` and not followed), without names whose first byte is `.`, and at most 500 names followed by a line giving how many names were not listed. An address for a copy that cannot be found SHALL be refused with an error naming the address. Addresses with any other scheme SHALL keep the existing behavior.
 
 #### Scenario: Paths that leave the copy are refused
 
@@ -293,6 +315,7 @@ code:
 | `big.bin` (larger than 10,000,000 bytes) | refused |
 | `image.png` (not UTF-8) | refused |
 | `pipe` (a named pipe) | refused, without waiting for a writer |
+| `references/` followed by a name made of `.`, U+0301 COMBINING ACUTE ACCENT and `env` | refused |
 
 ##### Example: directory listing
 
@@ -324,20 +347,29 @@ code:
 - **WHEN** `fetch_docs` is given `local+plugin://loose-plugin@example-market/README.md`
 - **THEN** the request is refused with an error naming that address, and nothing in the plugin's install directory is read
 
+##### Example: replaced between check and open
+
+- **GIVEN** `references/guide.md` inside the copy, and a directory `elsewhere/` outside the copy that also holds a `guide.md`
+- **WHEN** after the path is resolved and before the file is opened, `references` is replaced by a symbolic link to `elsewhere`
+- **THEN** the request is refused and the content of `elsewhere/guide.md` is not returned
+
+##### Example: truncated local content
+
+- **GIVEN** a file in the copy holding `éééé` (8 bytes in UTF-8)
+- **WHEN** `fetch_docs` reads it with `max_bytes` = 5
+- **THEN** the result is `éé` followed by the same truncation note fetched web content gets, and holds no part of a third `é`
+
 
 <!-- @trace
-source: idd-64-fix1
+source: idd-64-fix2
 updated: 2026-12-18
 code:
   - README.md
   - Sources/CheLiveDocsMCP/GitInfo.swift
-  - Sources/CheLiveDocsMCP/ProcessRunner.swift
-  - Sources/CheLiveDocsMCP/Server.swift
   - Sources/LiveDocsCore/GitConfig.swift
   - Sources/LiveDocsCore/LocalCopy.swift
   - Tests/CheLiveDocsMCPTests/GitInfoTests.swift
   - Tests/CheLiveDocsMCPTests/LocalCopyToolTests.swift
-  - Tests/LiveDocsCoreTests/LocalCopyEngineTests.swift
   - Tests/LiveDocsCoreTests/LocalCopyTests.swift
   - plugins/livedocs/skills/look-up/SKILL.md
 -->
@@ -345,7 +377,7 @@ code:
 ---
 ### Requirement: The look-up skill routes private repository documentation to local copies
 
-The look-up skill SHALL treat a question about the documentation of a named GitHub repository as `has-local` when the repository cannot be read remotely, call `resolve_source` with `repo`, and read the listed `localCopy` source with `fetch_docs`. The local copy SHALL be the answer, following the defer-to-local invariant of the `version-reconciliation` capability; when the source reports the remote as newer, the skill SHALL ask the user whether to update the local copy before answering, and the update SHALL be run by the agent only after the user confirms; the MCP server SHALL NOT update anything. The update command for a clone SHALL be run in the clone's directory (the `copy` the source reports), not in the current working directory. After an update the skill SHALL call `resolve_source` again and cite the version it then reports, not the version from before the update. When the remote state is unknown, the skill SHALL say so instead of claiming the copy is current.
+The look-up skill SHALL treat a question about the documentation of a named GitHub repository as `has-local` when the repository cannot be read remotely, call `resolve_source` with `repo`, and read the listed `localCopy` source with `fetch_docs`. The local copy SHALL be the answer, following the defer-to-local invariant of the `version-reconciliation` capability; when the source reports the remote as newer, the skill SHALL ask the user whether to update the local copy before answering, and the update SHALL be run by the agent only after the user confirms; the MCP server SHALL NOT update anything. The update command for a clone SHALL be run in the clone's directory (the `copy` the source reports), passed to git as one argument (quoted in a shell), not in the current working directory. After an update the skill SHALL call `resolve_source` again and cite the version it then reports, not the version from before the update. When the remote state is unknown, the skill SHALL say so instead of claiming the copy is current.
 
 No executable check: the skill is prose that the model follows; a test can only check that words exist in the file, not that the model routes by them.
 
@@ -355,18 +387,15 @@ No executable check: the skill is prose that the model follows; a test can only 
 - **THEN** the skill reads them through a `localCopy` source and answers from them, asking about an update first if the remote is newer
 
 <!-- @trace
-source: idd-64-fix1
+source: idd-64-fix2
 updated: 2026-12-18
 code:
   - README.md
   - Sources/CheLiveDocsMCP/GitInfo.swift
-  - Sources/CheLiveDocsMCP/ProcessRunner.swift
-  - Sources/CheLiveDocsMCP/Server.swift
   - Sources/LiveDocsCore/GitConfig.swift
   - Sources/LiveDocsCore/LocalCopy.swift
   - Tests/CheLiveDocsMCPTests/GitInfoTests.swift
   - Tests/CheLiveDocsMCPTests/LocalCopyToolTests.swift
-  - Tests/LiveDocsCoreTests/LocalCopyEngineTests.swift
   - Tests/LiveDocsCoreTests/LocalCopyTests.swift
   - plugins/livedocs/skills/look-up/SKILL.md
 -->
