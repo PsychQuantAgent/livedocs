@@ -70,6 +70,8 @@ upgrade prompt. A bare conceptual question with no consuming project → skip th
 
 **Latest, then defer to local:**
 - `latest_version{library, ecosystem}` → web-latest (for a runtime, the language's latest release).
+  **Not for a local copy**: a `localCopy` source makes no `latest_version` call; its `local`
+  object's `remote_newer` alone decides whether to ask about an update.
 - Compare — the local version is **always the answer**; web only gates the upgrade:
   - local **==** latest → answer from local.
   - web newer, user **declines** → answer from local.

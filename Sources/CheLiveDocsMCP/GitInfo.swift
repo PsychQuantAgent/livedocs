@@ -9,7 +9,8 @@ import LiveDocsCore
 /// no git at all for a clone whose data may not all be its own (see `LocalCopyLocator`).
 struct ProcessGitInfo: GitInfoReading {
     func head(of directory: String) -> String? {
-        guard let out = git(directory, ["rev-parse", "HEAD"]) else { return nil }
+        // `HEAD^{commit}` with `--verify`: the commit object must exist, not only a ref naming it
+        guard let out = git(directory, ["rev-parse", "--verify", "--quiet", "HEAD^{commit}"]) else { return nil }
         return out.isEmpty ? nil : out
     }
 

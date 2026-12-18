@@ -84,6 +84,7 @@ When no installed plugin of the repository is found, the system SHALL look for g
 | `~/code` | the clone's `.git/config` holds more than 1,000,000 bytes | none |
 | `~/code` | the clone's `.git/config` is a directory, not a regular file | none |
 | `~/code` followed by a NUL character and `/elsewhere` | `<home>/code/private-tools` is a clone | none |
+| `~/code/private-tools` followed by a NUL character and `/elsewhere` | that directory is a clone | none |
 | `~/code ` (with a trailing space) | `<home>/code /private-tools` and `<home>/code/private-tools` are both clones | `<home>/code /private-tools` |
 
 ##### Example: origin values

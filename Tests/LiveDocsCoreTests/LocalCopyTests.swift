@@ -170,6 +170,22 @@ final class LocalCopyTests: XCTestCase {
         }
     }
 
+    // spec-example: local-copy-source / listing changed after install
+    func testListingChangedAfterInstall() throws {
+        try fx.marketplace("example-market", repo: "example-org/market",
+                           plugins: [("docs-plugin", #"{"source": "github", "repo": "example-org/old-tools"}"#, nil)])
+        let dir = try fx.install("docs-plugin", "example-market", version: "0.3.0")
+        XCTAssertEqual(fx.locator().copies(ofRepo: repo("example-org/old-tools")).map(\.copy), ["docs-plugin@example-market"])
+        // the marketplace's listing now names another repository for the same plugin
+        try fx.marketplace("example-market", repo: "example-org/market",
+                           plugins: [("docs-plugin", #"{"source": "github", "repo": "example-org/new-tools"}"#, nil)])
+        XCTAssertEqual(fx.locator().copies(ofRepo: repo("example-org/old-tools")), [])
+        let now = fx.locator().copies(ofRepo: repo("example-org/new-tools"))
+        XCTAssertEqual(now.map(\.copy), ["docs-plugin@example-market"])
+        XCTAssertEqual(now.first?.root, LocalPath.real(dir))
+        XCTAssertEqual(now.first?.version, "0.3.0")
+    }
+
     // spec-example: local-copy-source / unreadable records yield no copy
     func testUnreadableRecordsYieldNoCopy() throws {
         let target = repo("example-org/private-tools")
@@ -374,6 +390,16 @@ final class LocalCopyTests: XCTestCase {
             try f.cloneRoots(["~/code"])
             XCTAssertNil(f.locator().clone(ofRepo: target))
         }
+        // a line holding a NUL character is ignored: a system call would read only `~/code`
+        do {
+            let f = try LocalCopyFixture(); defer { f.remove() }
+            try f.clone(at: f.home + "/code/private-tools", origin: "https://github.com/example-org/private-tools")
+            try f.cloneRoots(["~/code\u{0}/elsewhere"])
+            XCTAssertNil(f.locator().clone(ofRepo: target))
+            // the cut-short path would be the clone itself
+            try f.cloneRoots(["~/code/private-tools\u{0}/elsewhere"])
+            XCTAssertNil(f.locator().clone(ofRepo: target))
+        }
         // a listed line with a trailing space names that folder, not the one without the space
         do {
             let f = try LocalCopyFixture(); defer { f.remove() }
@@ -402,6 +428,7 @@ final class LocalCopyTests: XCTestCase {
             ("\turl = https://github.com/example-org/private-toolsx\\b", false),
             ("\u{FEFF}\turl = https://github.com/example-org/private-tools", true),
             ("\turl = https://github.com/example-org/other-tools\n\turl = https://github.com/example-org/private-tools", false),
+            ("\turl = \" https://github.com/example-org/private-tools\"", false),
         ]
         for (line, found) in lines {
             let f = try LocalCopyFixture(); defer { f.remove() }
@@ -627,6 +654,12 @@ final class LocalCopyTests: XCTestCase {
         XCTAssertThrowsError(try read("/etc/hosts")) { error in
             XCTAssertEqual(error as? LocalCopyError, .outsideRoot("local+plugin://docs-plugin@example-market//etc/hosts"))
         }
+        // a chain of links that passes outside the root and ends inside it
+        try FileManager.default.createSymbolicLink(atPath: fx.base + "/outside/round",
+                                                   withDestinationPath: root + "/references/guide.md")
+        try FileManager.default.createSymbolicLink(atPath: root + "/references/link-round",
+                                                   withDestinationPath: fx.base + "/outside/round")
+        XCTAssertEqual(try read("references/link-round"), "guide text\n")
         // a file at the root whose name starts with a combining mark
         try fx.write(root + "/\u{301}note.md", "accent note\n")
         XCTAssertEqual(try read("\u{301}note.md"), "accent note\n")

@@ -37,6 +37,20 @@ final class GitInfoTests: XCTestCase {
         git(["commit", "-q", "-m", name], in: dir)
     }
 
+    // spec-example: local-copy-source / missing commit
+    func testMissingCommit() throws {
+        let repoDir = base + "/broken"
+        git(["init", "-q", repoDir])
+        commit(repoDir, "a.txt")
+        let head = git(["rev-parse", "HEAD"], in: repoDir).trimmingCharacters(in: .whitespacesAndNewlines)
+        XCTAssertEqual(ProcessGitInfo().head(of: repoDir), head)
+        // remove the loose object of the commit HEAD names
+        let object = repoDir + "/.git/objects/" + head.prefix(2) + "/" + head.dropFirst(2)
+        try FileManager.default.setAttributes([.posixPermissions: 0o644], ofItemAtPath: object)
+        try FileManager.default.removeItem(atPath: object)
+        XCTAssertNil(ProcessGitInfo().head(of: repoDir))
+    }
+
     // spec-example: local-copy-source / no other repository
     func testNoOtherRepository() throws {
         // the outer repository's branch is two commits behind its origin, so the outer

@@ -30,7 +30,8 @@ public struct RepoID: Sendable, Equatable, CustomStringConvertible {
     /// information and port) or `git@github.com:`, host `github.com`, with or without
     /// `.git`. Any other scheme or host is nil.
     public static func fromGitHubURL(_ url: String) -> RepoID? {
-        let s = url.trimmingCharacters(in: .whitespacesAndNewlines)
+        // compared as written: spaces kept inside quotes in a git config are part of the value
+        let s = url
         var rest: Substring
         if s.lowercased().hasPrefix("git@github.com:") {
             rest = s.dropFirst("git@github.com:".count)
@@ -291,6 +292,8 @@ public struct LocalCopyLocator: LocalCopyLocating {
             // used as written: spaces and tabs can be part of a folder's name
             var line = String(raw)
             if line.allSatisfy({ $0 == " " || $0 == "\t" }) || line.hasPrefix("#") { continue }
+            // a NUL would end the path early in every system call: such a line names nothing
+            if line.unicodeScalars.contains("\u{0}") { continue }
             if line == "~" { line = home } else if line.hasPrefix("~/") { line = home + line.dropFirst(1) }
             guard line.hasPrefix("/") else { continue }
             while line.count > 1 && line.hasSuffix("/") { line.removeLast() }

@@ -85,7 +85,7 @@ defeating gzip bombs), and returned text is stripped of control / ANSI / bidi ch
 
 | Tool | Purpose |
 |------|---------|
-| `resolve_source` | Ranked primary sources for a library (`library`+`ecosystem` and/or `docs_url`), or for a GitHub repository (`repo:"owner/name"`; a repository the web cannot read is answered with its local copies). `fetch_top:true` also returns the top result's raw content in the same call (one round-trip instead of resolve→fetch). |
+| `resolve_source` | Ranked primary sources for a library (`library`+`ecosystem` and/or `docs_url`), or for a GitHub repository (`repo:"owner/name"`; a repository the web cannot read is answered with its local copies). `fetch_top:true` also returns the top result's raw content in the same call (one round-trip instead of resolve→fetch), except when the top result is a local copy: then call `fetch_docs` on its address. |
 | `fetch_docs` | Raw verbatim text of a source URL, or of a file in a local copy (`local+plugin://…`, `local+clone://…`; a folder returns its entry names). |
 | `latest_version` | Latest released version + changelog/repo, from the registry (9 ecosystems; version pinning on npm/pypi/crates/go/rubygems with a `pin_honored` signal). |
 | `introspect` | OpenAPI / GraphQL schema, an installed CLI's `--help`, an installed R package's version (`kind:"r-pkg"`), or the effective language-runtime version of the current project (`kind:"runtime"`, Python/Node/Go/Rust/Java/.NET/Swift/R; `javascript` aliases to node). Read-only. |
@@ -124,8 +124,9 @@ from the copy already on your machine, without publishing anything and without y
   `PATH`, `HOME`, `TMPDIR` and the locale, without your global or system git config and without
   fetching anything. git is not run at all for a clone whose data may come from elsewhere — a
   partial clone, a config with `include` or a worktree config, alternates, `commondir`, or any
-  symbolic link or more than 100,000 entries inside `.git` — so its version and remote state are unknown, as they are for an
-  upstream that is not a branch of `origin`.
+  symbolic link or more than 100,000 entries inside `.git` — so its version and remote state are
+  unknown. When git does run, a `HEAD` whose commit is missing leaves the version unknown, and an
+  upstream that is not a branch of `origin` leaves only the remote state unknown.
 - `fetch_docs` takes `local+plugin://<plugin>@<marketplace>/<path>` or
   `local+clone://<owner>/<name>/<path>`. The copy is located again on every call, without any
   network request (whether the repository is readable on the web does not matter here); the path must
