@@ -191,8 +191,7 @@ public struct LocalCopyLocator: LocalCopyLocating {
             // A clone that is the home directory or contains it is never used: listing
             // `~` must not make the whole home readable.
             // A home whose path holds a NUL names nothing a system call can see: no clone is
-            // used, and the path reaches no file-system call. A home that exists but whose
-            // real path cannot be told is treated as possibly inside.
+            // used, and the path reaches no file-system call.
             if LocalPath.hasNUL(home) { continue }
             let realHome = LocalPath.real(home)
             // no real path: only a home known to be missing lets clones through; any other
