@@ -226,8 +226,6 @@ final class CheLiveDocsMCPServer {
         }
     }
 
-    /// Parse the `repo` argument of resolve_source: `owner/name`, or an error naming
-    /// that form.
     /// The `repo` argument: absent or JSON null is no repo; a string must be `owner/name`;
     /// any other value is the same error as a malformed string.
     static func repoArgument(_ value: Value?) throws -> RepoID? {
@@ -238,6 +236,8 @@ final class CheLiveDocsMCPServer {
         }
     }
 
+    /// Parse the `repo` argument of resolve_source: `owner/name`, or an error naming
+    /// that form.
     static func parseRepo(_ text: String) throws -> RepoID {
         guard let repo = RepoID(parsing: text) else { throw ToolError.invalidRepo(text) }
         return repo

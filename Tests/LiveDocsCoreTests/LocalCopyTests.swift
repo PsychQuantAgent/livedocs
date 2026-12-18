@@ -297,7 +297,6 @@ final class LocalCopyTests: XCTestCase {
         [remote "origin"]
         \turl = https://github.com/example-org/private-tools
         \tpromisor = true
-        \tpartialclonefilter = blob:none
         """)
         try fx.cloneRoots(["~/code"])
         let git = CountingGit()

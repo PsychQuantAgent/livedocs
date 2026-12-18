@@ -34,5 +34,5 @@ ASSUMPTION: 多筆安裝紀錄只在指向同一個目錄時採用。第 1 輪�
 - Affected specs: local-copy-source
 - Affected code:
   - Modified: Sources/LiveDocsCore/LocalCopy.swift, Sources/CheLiveDocsMCP/GitInfo.swift, Sources/CheLiveDocsMCP/ProcessRunner.swift, Sources/CheLiveDocsMCP/Server.swift, Tests/LiveDocsCoreTests/LocalCopyTests.swift, Tests/LiveDocsCoreTests/LocalCopyEngineTests.swift, Tests/CheLiveDocsMCPTests/LocalCopyToolTests.swift, plugins/livedocs/skills/look-up/SKILL.md, README.md
-  - New: Tests/CheLiveDocsMCPTests/GitInfoTests.swift
+  - New: Sources/LiveDocsCore/GitConfig.swift, Tests/CheLiveDocsMCPTests/GitInfoTests.swift
   - Removed: (none)
