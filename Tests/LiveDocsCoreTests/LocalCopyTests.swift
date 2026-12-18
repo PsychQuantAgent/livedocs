@@ -213,7 +213,6 @@ final class LocalCopyTests: XCTestCase {
                               version: "0.1.0")
         XCTAssertEqual(fx.locator().copies(ofRepo: target).map(\.copy), ["p1@market-a"])
 
-
         // the marketplace's source is a local directory: no source repository
         do {
             let f = try LocalCopyFixture(); defer { f.remove() }

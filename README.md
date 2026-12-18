@@ -112,7 +112,8 @@ from the copy already on your machine, without publishing anything and without y
   folders are skipped, since which one applies depends on the project.
 - Clones are looked for only in the folders listed in `$XDG_CONFIG_HOME/livedocs/clone-roots`
   (else `~/.config/livedocs/clone-roots`): one folder per line, used exactly as written (spaces
-  are part of the name), `#` at the start makes a comment, `~/` is your home. A listed folder counts if it is a clone, otherwise its direct subfolders that are clones
+  and tabs are part of the name; a line of only spaces or tabs is skipped), `#` at the start
+  makes a comment, `~/` is your home. A listed folder counts if it is a clone, otherwise its direct subfolders that are clones
   (hidden ones included); nothing deeper is searched, a symbolic link in a listed folder never
   leads to a clone elsewhere, `.git` must be a real folder, and a clone that is your home folder
   (or contains it) is never used. `origin` is read as git reads its config, and only
