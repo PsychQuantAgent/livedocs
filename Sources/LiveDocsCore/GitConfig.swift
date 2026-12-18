@@ -38,11 +38,10 @@ enum GitConfig {
         entries.contains { $0.section == "include" || $0.section == "includeif" }
     }
 
-    /// Whether `extensions.worktreeConfig` is set (not explicitly false): git then also
-    /// reads `.git/config.worktree`.
+    /// Whether `extensions.worktreeConfig` appears at all, whatever its value: when it is
+    /// on, git also reads `.git/config.worktree`; any entry of it keeps git from running.
     static func hasWorktreeConfig(_ entries: [Entry]) -> Bool {
-        entries.contains { $0.section == "extensions" && $0.key == "worktreeconfig"
-            && !["false", "no", "off", "0"].contains(($0.value ?? "true").lowercased()) }
+        entries.contains { $0.section == "extensions" && $0.key == "worktreeconfig" }
     }
 
     /// Whether the clone is a partial clone: a remote marked `promisor` (not explicitly

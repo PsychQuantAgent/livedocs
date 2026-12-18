@@ -288,8 +288,9 @@ public struct LocalCopyLocator: LocalCopyLocating {
         guard let text = try? String(contentsOfFile: cloneRootsFile, encoding: .utf8) else { return [] }
         var out: [(path: String, real: String)] = []
         for raw in text.split(whereSeparator: \.isNewline) {
-            var line = raw.trimmingCharacters(in: .whitespaces)
-            if line.isEmpty || line.hasPrefix("#") { continue }
+            // used as written: spaces and tabs can be part of a folder's name
+            var line = String(raw)
+            if line.allSatisfy({ $0 == " " || $0 == "\t" }) || line.hasPrefix("#") { continue }
             if line == "~" { line = home } else if line.hasPrefix("~/") { line = home + line.dropFirst(1) }
             guard line.hasPrefix("/") else { continue }
             while line.count > 1 && line.hasSuffix("/") { line.removeLast() }
@@ -572,12 +573,13 @@ public enum LocalCopyReader {
         func text(_ b: ArraySlice<UInt8>) -> String { String(decoding: b, as: UTF8.self) }
         if bytes.starts(with: pluginScheme.utf8) {
             let rest = bytes[pluginScheme.utf8.count...]
-            let cut = rest.firstIndex(of: slash) ?? rest.endIndex
+            // the first `/` ends the copy part; the root is that `/` and an empty path
+            guard let cut = rest.firstIndex(of: slash) else { throw LocalCopyError.malformedAddress(address) }
             let id = text(rest[..<cut]).split(separator: "@", omittingEmptySubsequences: false).map(String.init)
             guard id.count == 2, RepoID.isValidPart(id[0]), RepoID.isValidPart(id[1]) else {
                 throw LocalCopyError.malformedAddress(address)
             }
-            let path = cut < rest.endIndex ? text(rest[(cut + 1)...]) : ""
+            let path = text(rest[(cut + 1)...])
             guard let copy = locator.installedPlugin(name: id[0], marketplace: id[1]) else {
                 throw LocalCopyError.copyNotFound(address)
             }
@@ -586,11 +588,12 @@ public enum LocalCopyReader {
         if bytes.starts(with: cloneScheme.utf8) {
             let parts = bytes[cloneScheme.utf8.count...].split(separator: slash, maxSplits: 2,
                                                                 omittingEmptySubsequences: false).map(text)
-            guard parts.count >= 2, let repo = RepoID(owner: parts[0], name: parts[1]) else {
+            // the second `/` ends the copy part
+            guard parts.count == 3, let repo = RepoID(owner: parts[0], name: parts[1]) else {
                 throw LocalCopyError.malformedAddress(address)
             }
             guard let copy = locator.clone(ofRepo: repo) else { throw LocalCopyError.copyNotFound(address) }
-            return (copy, parts.count == 3 ? parts[2] : "")
+            return (copy, parts[2])
         }
         throw LocalCopyError.malformedAddress(address)
     }

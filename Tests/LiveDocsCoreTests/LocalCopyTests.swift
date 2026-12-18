@@ -154,6 +154,22 @@ final class LocalCopyTests: XCTestCase {
         }
     }
 
+    // spec-example: local-copy-source / identity comparisons
+    func testGitMarketplaceSource() throws {
+        let target = repo("example-org/private-tools")
+        // a `git` marketplace source with a GitHub url names the marketplace's repository
+        do {
+            let f = try LocalCopyFixture(); defer { f.remove() }
+            let location = f.claudeDir + "/plugins/marketplaces/market-g"
+            try f.write(f.claudeDir + "/plugins/known_marketplaces.json",
+                        #"{"market-g": {"source": {"source": "git", "url": "https://github.com/example-org/private-tools.git"}, "installLocation": "\#(location)"}}"#)
+            try f.write(location + "/.claude-plugin/marketplace.json",
+                        #"{"name": "market-g", "plugins": [{"name": "p1", "source": "./plugin"}]}"#)
+            try f.install("p1", "market-g", version: "0.1.0")
+            XCTAssertEqual(f.locator().copies(ofRepo: target).map(\.copy), ["p1@market-g"])
+        }
+    }
+
     // spec-example: local-copy-source / unreadable records yield no copy
     func testUnreadableRecordsYieldNoCopy() throws {
         let target = repo("example-org/private-tools")
@@ -197,17 +213,6 @@ final class LocalCopyTests: XCTestCase {
                               version: "0.1.0")
         XCTAssertEqual(fx.locator().copies(ofRepo: target).map(\.copy), ["p1@market-a"])
 
-        // a `git` marketplace source with a GitHub url names the marketplace's repository
-        do {
-            let f = try LocalCopyFixture(); defer { f.remove() }
-            let location = f.claudeDir + "/plugins/marketplaces/market-g"
-            try f.write(f.claudeDir + "/plugins/known_marketplaces.json",
-                        #"{"market-g": {"source": {"source": "git", "url": "https://github.com/example-org/private-tools.git"}, "installLocation": "\#(location)"}}"#)
-            try f.write(location + "/.claude-plugin/marketplace.json",
-                        #"{"name": "market-g", "plugins": [{"name": "p1", "source": "./plugin"}]}"#)
-            try f.install("p1", "market-g", version: "0.1.0")
-            XCTAssertEqual(f.locator().copies(ofRepo: target).map(\.copy), ["p1@market-g"])
-        }
 
         // the marketplace's source is a local directory: no source repository
         do {
@@ -363,6 +368,21 @@ final class LocalCopyTests: XCTestCase {
                         + "# " + String(repeating: "x", count: 1_000_000) + "\n")
             XCTAssertNil(f.locator().clone(ofRepo: target))
         }
+        // `.git/config` that is a directory, not a regular file
+        do {
+            let f = try LocalCopyFixture(); defer { f.remove() }
+            try FileManager.default.createDirectory(atPath: f.home + "/code/private-tools/.git/config", withIntermediateDirectories: true)
+            try f.cloneRoots(["~/code"])
+            XCTAssertNil(f.locator().clone(ofRepo: target))
+        }
+        // a listed line with a trailing space names that folder, not the one without the space
+        do {
+            let f = try LocalCopyFixture(); defer { f.remove() }
+            try f.clone(at: f.home + "/code /private-tools", origin: "https://github.com/example-org/private-tools")
+            try f.clone(at: f.home + "/code/private-tools", origin: "https://github.com/example-org/private-tools")
+            try f.cloneRoots(["~/code "])
+            XCTAssertEqual(f.locator().clone(ofRepo: target)?.copy, f.home + "/code /private-tools")
+        }
         // other schemes and hosts, and a port that is not digits
         for origin in ["git://github.com/example-org/private-tools.git",
                        "https://github.com.example.net/example-org/private-tools",
@@ -469,6 +489,7 @@ final class LocalCopyTests: XCTestCase {
             (origin, "objects -> link"),
             (origin, "config.worktree"),
             (origin + "\tpartialclonefilter = blob:none\n", nil),
+            (origin + "[extensions]\n\tworktreeConfig = false\n", nil),
             (origin, "objects/info/http-alternates"),
             (origin, "unreadable file"),
         ]
@@ -703,6 +724,23 @@ final class LocalCopyTests: XCTestCase {
         let fd = open(fx.base + "/hundred.txt", O_RDONLY)
         defer { close(fd) }
         XCTAssertEqual(LocalPath.readAll(fd: fd, limit: 10)?.count, 10)
+    }
+
+    // spec-example: local-copy-source / address separators
+    func testAddressSeparators() throws {
+        _ = try readableCopy()
+        try fx.clone(at: fx.home + "/code/private-tools", origin: "https://github.com/example-org/private-tools")
+        try fx.cloneRoots(["~/code"])
+        let loc = fx.locator()
+        func read(_ a: String) throws -> String { try LocalCopyReader.read(address: a, locator: loc, maxBytes: 200_000) }
+        XCTAssertTrue(try read("local+plugin://docs-plugin@example-market/").contains("README.md"))
+        XCTAssertThrowsError(try read("local+plugin://docs-plugin@example-market")) { error in
+            XCTAssertEqual(error as? LocalCopyError, .malformedAddress("local+plugin://docs-plugin@example-market"))
+        }
+        XCTAssertTrue(try read("local+clone://example-org/private-tools/").contains("README.md"))
+        XCTAssertThrowsError(try read("local+clone://example-org/private-tools")) { error in
+            XCTAssertEqual(error as? LocalCopyError, .malformedAddress("local+clone://example-org/private-tools"))
+        }
     }
 
     // spec-example: local-copy-source / listing limit

@@ -101,15 +101,18 @@ from the copy already on your machine, without publishing anything and without y
   marketplace listing gives (as of the last marketplace update); for a clone, whether the upstream
   branch is ahead (as of the last fetch). `remote_newer: null` means it could not be told.
 - Installed plugins are found from Claude Code's own records (`$CLAUDE_CONFIG_DIR`, else
-  `~/.claude`). If those records cannot be read, there is simply no local copy. A plugin counts
+  `~/.claude`). If those records cannot be read, there is simply no local copy. The repository a
+  plugin comes from is the one its marketplace lists now: Claude Code's install record does not
+  say where a plugin was installed from, so an install made before the marketplace changed that
+  plugin's source cannot be told apart. A plugin counts
   only when its marketplace records name the repository it comes from — a source of `.` or `./…`
   is the marketplace's own repository (a `github` or `git` marketplace source), a `github` source
   names its `repo`, a `url` or `git-subdir` source its GitHub `url`; any other kind names none —
   and only when it has one install folder and a version: several installations in different
   folders are skipped, since which one applies depends on the project.
 - Clones are looked for only in the folders listed in `$XDG_CONFIG_HOME/livedocs/clone-roots`
-  (else `~/.config/livedocs/clone-roots`): one folder per line, `#` starts a comment, `~/` is your
-  home. A listed folder counts if it is a clone, otherwise its direct subfolders that are clones
+  (else `~/.config/livedocs/clone-roots`): one folder per line, used exactly as written (spaces
+  are part of the name), `#` at the start makes a comment, `~/` is your home. A listed folder counts if it is a clone, otherwise its direct subfolders that are clones
   (hidden ones included); nothing deeper is searched, a symbolic link in a listed folder never
   leads to a clone elsewhere, `.git` must be a real folder, and a clone that is your home folder
   (or contains it) is never used. `origin` is read as git reads its config, and only
