@@ -43,7 +43,11 @@ public struct RepoID: Sendable, Equatable, CustomStringConvertible {
             }
             guard let slash = after.firstIndex(of: "/") else { return nil }
             var host = after[..<slash].lowercased()
-            if let colon = host.firstIndex(of: ":") { host = String(host[..<colon]) }
+            if let colon = host.firstIndex(of: ":") {
+                let port = host[host.index(after: colon)...]
+                guard !port.isEmpty, port.allSatisfy({ $0.isASCII && $0.isNumber }) else { return nil }
+                host = String(host[..<colon])
+            }
             guard host == "github.com" else { return nil }
             rest = after[after.index(after: slash)...]
         } else {
@@ -165,7 +169,7 @@ public struct LocalCopyLocator: LocalCopyLocating {
             guard let text = LocalPath.readRegularFile(root + "/.git/config", maxBytes: 1_000_000),
                   let config = GitConfig.parse(text), let origin = GitConfig.originURL(config),
                   let found = RepoID.fromGitHubURL(origin), found.sameRepo(as: repo),
-                  LocalPath.real(dir) == root else { continue }
+                  let again = LocalPath.real(dir), LocalPath.same(again, root) else { continue }
             // A clone that is the home directory or contains it is never used: listing
             // `~` must not make the whole home readable.
             if let realHome = LocalPath.real(home), LocalPath.isInside(realHome, root: root) { continue }
@@ -177,6 +181,9 @@ public struct LocalCopyLocator: LocalCopyLocating {
                 && !FileManager.default.fileExists(atPath: root + "/.git/objects/info/alternates")
                 && !FileManager.default.fileExists(atPath: root + "/.git/objects/info/http-alternates")
                 && !FileManager.default.fileExists(atPath: root + "/.git/commondir")
+                && !GitConfig.hasWorktreeConfig(config)
+                && !FileManager.default.fileExists(atPath: root + "/.git/config.worktree")
+                && !LocalPath.hasLinkOrTooMany(root + "/.git", limit: 100_000)
             let behind = ownData ? git.commitsBehindUpstream(of: root) : nil
             return LocalCopy(kind: .clone, copy: dir, root: root, version: ownData ? git.head(of: root) : nil,
                              remoteVersion: nil, remoteNewer: behind.map { $0 > 0 }, asOf: "last fetch",
@@ -211,14 +218,16 @@ public struct LocalCopyLocator: LocalCopyLocating {
             let (name, market) = (parts[0], parts[1])
             // Several installations in different directories: which one Claude Code uses
             // depends on the project, which the records do not say in a published format.
+            // (compared byte for byte; versions must agree when several records share it)
             let dirs = Set(records.enumerated().map { i, r in
-                (r["installPath"] as? String).flatMap(LocalPath.real) ?? "unresolved #\(i)"
+                Array(((r["installPath"] as? String).flatMap(LocalPath.real) ?? "unresolved #\(i)").utf8)
             })
-            guard dirs.count == 1, let root = dirs.first,
-                  // strictly inside: the cache directory itself is no plugin's install directory
-                  root != cacheRoot, LocalPath.isInside(root, root: cacheRoot), LocalPath.isDirectory(root),
-                  let record = records.first,
-                  let version = record["version"] as? String, !version.isEmpty,
+            let versions = Set(records.map { ($0["version"] as? String) ?? "" })
+            guard dirs.count == 1, let rootBytes = dirs.first, versions.count == 1,
+                  let version = versions.first, !version.isEmpty else { continue }
+            let root = String(decoding: rootBytes, as: UTF8.self)
+            guard // strictly inside: the cache directory itself is no plugin's install directory
+                  !LocalPath.same(root, cacheRoot), LocalPath.isInside(root, root: cacheRoot), LocalPath.isDirectory(root),
                   let listing = marketplaceEntry(plugin: name, marketplace: market, known: known),
                   let repo = listing.repo else { continue }
             let remote = listing.version
@@ -288,7 +297,7 @@ public struct LocalCopyLocator: LocalCopyLocating {
                 let dir = line + "/" + child
                 // a symbolic link in the listed directory never leads to a clone elsewhere
                 guard let childReal = LocalPath.real(dir),
-                      (childReal as NSString).deletingLastPathComponent == listedReal,
+                      LocalPath.same((childReal as NSString).deletingLastPathComponent, listedReal),
                       LocalPath.isRealDirectory(childReal + "/.git") else { continue }
                 out.append((dir, childReal))
             }
@@ -329,8 +338,36 @@ enum LocalPath {
         return String(cString: p)
     }
 
+    /// `path` is `root` or lies under it, compared byte for byte: two spellings that are
+    /// Unicode-equivalent but different bytes can be two different directories on disk.
     static func isInside(_ path: String, root: String) -> Bool {
-        path == root || path.hasPrefix(root.hasSuffix("/") ? root : root + "/")
+        let p = Array(path.utf8), r = Array(root.utf8)
+        if p == r { return true }
+        let prefix = r.last == UInt8(ascii: "/") ? r : r + [UInt8(ascii: "/")]
+        return p.count >= prefix.count && Array(p[..<prefix.count]) == prefix
+    }
+
+    /// Byte-for-byte equality of two paths.
+    static func same(_ a: String, _ b: String) -> Bool { a.utf8.elementsEqual(b.utf8) }
+
+    /// The part of `path` after `root` (which `path` is inside), by bytes.
+    static func relative(_ path: String, root: String) -> String {
+        String(decoding: Array(path.utf8).dropFirst(root.utf8.count), as: UTF8.self)
+    }
+
+    /// Whether the tree under `dir` holds a symbolic link, or more than `limit` entries
+    /// (when it cannot be told, the answer is true). Links inside are not followed.
+    static func hasLinkOrTooMany(_ dir: String, limit: Int) -> Bool {
+        guard let walk = FileManager.default.enumerator(at: URL(fileURLWithPath: dir),
+                                                        includingPropertiesForKeys: [.isSymbolicLinkKey]) else { return true }
+        var count = 0
+        for case let url as URL in walk {
+            count += 1
+            if count > limit { return true }
+            guard let values = try? url.resourceValues(forKeys: [.isSymbolicLinkKey]) else { return true }
+            if values.isSymbolicLink == true { return true }
+        }
+        return false
     }
 
     static func isDirectory(_ path: String) -> Bool {
@@ -453,7 +490,7 @@ public enum LocalCopyReader {
                 ? LocalCopyError.notFound(address) : LocalCopyError.outsideRoot(address)
         }
         guard LocalPath.isInside(target, root: copy.root) else { throw LocalCopyError.outsideRoot(address) }
-        if hasHiddenComponent(String(target.dropFirst(copy.root.count))) { throw LocalCopyError.hiddenPath(address) }
+        if hasHiddenComponent(LocalPath.relative(target, root: copy.root)) { throw LocalCopyError.hiddenPath(address) }
 
         // The check and the read concern the same file: open the resolved path without
         // following a link in its last component, then check the path the open file has.
@@ -466,7 +503,7 @@ public enum LocalCopyReader {
         guard let opened = LocalPath.path(ofOpenFile: fd), LocalPath.isInside(opened, root: copy.root) else {
             throw LocalCopyError.outsideRoot(address)
         }
-        if hasHiddenComponent(String(opened.dropFirst(copy.root.count))) { throw LocalCopyError.hiddenPath(address) }
+        if hasHiddenComponent(LocalPath.relative(opened, root: copy.root)) { throw LocalCopyError.hiddenPath(address) }
         var st = stat()
         guard fstat(fd, &st) == 0 else { throw LocalCopyError.notFound(address) }
 

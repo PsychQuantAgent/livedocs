@@ -116,10 +116,12 @@ from the copy already on your machine, without publishing anything and without y
   `https://`, `ssh://` and `git@github.com:` URLs on `github.com` match. Without that file no
   clone is looked for.
 - git is run on a clone only to read `HEAD` and how far `origin`'s tracking branch is ahead,
-  pointed at that clone's own `.git` (never a repository above it), without your global or system
-  git config and without fetching anything. A partial clone, a clone whose config includes other
-  files, and one whose object store borrows from another (alternates) are not touched by git at
-  all; their version and remote state are unknown, as is an upstream that is not `origin/…`.
+  pointed at that clone's own `.git` (never a repository above it), with an environment of only
+  `PATH`, `HOME`, `TMPDIR` and the locale, without your global or system git config and without
+  fetching anything. git is not run at all for a clone whose data may come from elsewhere — a
+  partial clone, a config with `include` or a worktree config, alternates, `commondir`, or any
+  symbolic link inside `.git` — so its version and remote state are unknown, as they are for an
+  upstream that is not a branch of `origin`.
 - `fetch_docs` takes `local+plugin://<plugin>@<marketplace>/<path>` or
   `local+clone://<owner>/<name>/<path>`. The copy is located again on every call, without any
   network request (whether the repository is readable on the web does not matter here); the path must

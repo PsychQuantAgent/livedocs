@@ -226,6 +226,17 @@ final class LocalCopyTests: XCTestCase {
             try f.install("docs plugin", "example-market", version: "0.1.0")
             XCTAssertEqual(f.locator().copies(ofRepo: target), [])
         }
+        // two records with one install directory but different versions
+        do {
+            let f = try LocalCopyFixture(); defer { f.remove() }
+            try f.marketplace("market-a", repo: "example-org/private-tools", plugins: [("p1", #""./plugin""#, nil)])
+            let dir = try f.install("p1", "market-a", version: "0.1.0")
+            let records = #"[{"scope": "user", "installPath": "\#(dir)", "version": "0.1.0"}, "#
+                + #"{"scope": "user", "installPath": "\#(dir)", "version": "0.2.0"}]"#
+            try f.write(f.claudeDir + "/plugins/installed_plugins.json",
+                        #"{"version": 2, "plugins": {"p1@market-a": "# + records + "}}")
+            XCTAssertEqual(f.locator().copies(ofRepo: target), [])
+        }
         // a record without a version
         do {
             let f = try LocalCopyFixture(); defer { f.remove() }
@@ -328,9 +339,24 @@ final class LocalCopyTests: XCTestCase {
             try f.cloneRoots(["~/code"])
             XCTAssertEqual(f.locator().clone(ofRepo: target)?.copy, f.home + "/code/private-tools")
         }
-        // other schemes and hosts
+        // `.git/config` as a symbolic link to a config file inside the clone, and one over 1,000,000 bytes
+        do {
+            let f = try LocalCopyFixture(); defer { f.remove() }
+            let dir = f.home + "/code/private-tools"
+            try f.write(dir + "/real.config", "[remote \"origin\"]\n\turl = https://github.com/example-org/private-tools\n")
+            try FileManager.default.createDirectory(atPath: dir + "/.git", withIntermediateDirectories: true)
+            try FileManager.default.createSymbolicLink(atPath: dir + "/.git/config", withDestinationPath: dir + "/real.config")
+            try f.cloneRoots(["~/code"])
+            XCTAssertNil(f.locator().clone(ofRepo: target))
+            try FileManager.default.removeItem(atPath: dir + "/.git/config")
+            try f.write(dir + "/.git/config", "[remote \"origin\"]\n\turl = https://github.com/example-org/private-tools\n"
+                        + "# " + String(repeating: "x", count: 1_000_000) + "\n")
+            XCTAssertNil(f.locator().clone(ofRepo: target))
+        }
+        // other schemes and hosts, and a port that is not digits
         for origin in ["git://github.com/example-org/private-tools.git",
-                       "https://github.com.example.net/example-org/private-tools"] {
+                       "https://github.com.example.net/example-org/private-tools",
+                       "https://github.com:x/example-org/private-tools"] {
             let f = try LocalCopyFixture(); defer { f.remove() }
             try f.clone(at: f.home + "/code/private-tools", origin: origin)
             try f.cloneRoots(["~/code"])
@@ -354,6 +380,39 @@ final class LocalCopyTests: XCTestCase {
         }
     }
 
+    // spec-example: local-copy-source / clone order
+    func testCloneOrder() throws {
+        let target = repo("example-org/private-tools")
+        do {
+            let f = try LocalCopyFixture(); defer { f.remove() }
+            try f.clone(at: f.home + "/a/private-tools", origin: "https://github.com/example-org/private-tools")
+            try f.clone(at: f.home + "/b/private-tools", origin: "https://github.com/example-org/private-tools")
+            try f.cloneRoots(["~/b", "~/a"])
+            XCTAssertEqual(f.locator().clone(ofRepo: target)?.copy, f.home + "/b/private-tools")
+        }
+        do {
+            let f = try LocalCopyFixture(); defer { f.remove() }
+            try f.clone(at: f.home + "/code/zeta", origin: "https://github.com/example-org/private-tools")
+            try f.clone(at: f.home + "/code/alpha", origin: "https://github.com/example-org/private-tools")
+            try f.cloneRoots(["~/code"])
+            XCTAssertEqual(f.locator().clone(ofRepo: target)?.copy, f.home + "/code/alpha")
+        }
+    }
+
+    // spec-example: local-copy-source / escapes in origin
+    func testEscapesInOrigin() throws {
+        let config = try XCTUnwrap(GitConfig.parse("[remote \"origin\"]\n\turl = https://github.com/example-org/private-toolsx\\b\n"))
+        XCTAssertEqual(GitConfig.originURL(config), "https://github.com/example-org/private-toolsx\u{8}")
+    }
+
+    // spec-example: local-copy-source / byte-wise root
+    func testByteWiseRoot() {
+        let composed = "/copies/caf\u{E9}", decomposed = "/copies/cafe\u{301}"
+        XCTAssertFalse(LocalPath.isInside(decomposed + "/guide.md", root: composed))
+        XCTAssertFalse(LocalPath.isInside(decomposed, root: composed))
+        XCTAssertTrue(LocalPath.isInside(composed + "/guide.md", root: composed))
+    }
+
     // spec-example: local-copy-source / data outside the clone
     func testDataOutsideTheClone() throws {
         let origin = "[remote \"origin\"]\n\turl = https://github.com/example-org/private-tools\n"
@@ -362,12 +421,18 @@ final class LocalCopyTests: XCTestCase {
             (origin + "[includeIf \"gitdir:~/\"]\n\tpath = ../shared.config\n", nil),
             (origin, "objects/info/alternates"),
             (origin, "commondir"),
+            (origin + "[include]\n", nil),
+            (origin + "[extensions]\n\tworktreeConfig = true\n", nil),
+            (origin, "objects -> link"),
         ]
         for (config, extra) in cases {
             let f = try LocalCopyFixture(); defer { f.remove() }
             let dir = f.home + "/code/private-tools"
             try f.write(dir + "/.git/config", config)
-            if let extra { try f.write(dir + "/.git/" + extra, "/elsewhere/objects\n") }
+            if extra == "objects -> link" {
+                try FileManager.default.createDirectory(atPath: f.base + "/store/objects", withIntermediateDirectories: true)
+                try FileManager.default.createSymbolicLink(atPath: dir + "/.git/objects", withDestinationPath: f.base + "/store/objects")
+            } else if let extra { try f.write(dir + "/.git/" + extra, "/elsewhere/objects\n") }
             try f.cloneRoots(["~/code"])
             let git = CountingGit()
             let copy = f.locator(git: git).copies(ofRepo: repo("example-org/private-tools")).first

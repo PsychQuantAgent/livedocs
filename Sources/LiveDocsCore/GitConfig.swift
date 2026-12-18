@@ -34,6 +34,13 @@ enum GitConfig {
         entries.contains { $0.section == "include" || $0.section == "includeif" }
     }
 
+    /// Whether `extensions.worktreeConfig` is set (not explicitly false): git then also
+    /// reads `.git/config.worktree`.
+    static func hasWorktreeConfig(_ entries: [Entry]) -> Bool {
+        entries.contains { $0.section == "extensions" && $0.key == "worktreeconfig"
+            && !["false", "no", "off", "0"].contains(($0.value ?? "true").lowercased()) }
+    }
+
     /// Whether the clone is a partial clone: a remote marked `promisor` (not explicitly
     /// false) or given a `partialclonefilter`, or `extensions.partialClone` set.
     static func isPartialClone(_ entries: [Entry]) -> Bool {
@@ -102,6 +109,8 @@ enum GitConfig {
             i += 1
             section = name.lowercased()
             subsection = sub
+            // a header is recorded even when no key follows: an empty `[include]` counts
+            out.append(Entry(section: name.lowercased(), subsection: sub, key: "", value: nil))
             return true
         }
 

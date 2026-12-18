@@ -57,6 +57,28 @@ final class GitInfoTests: XCTestCase {
         XCTAssertNil(info.commitsBehindUpstream(of: inner))
     }
 
+    // spec-example: local-copy-source / inherited git variables
+    func testInheritedGitVariables() throws {
+        let origin = base + "/origin.git", work = base + "/work", behind = base + "/behind"
+        git(["init", "-q", "--bare", origin])
+        git(["clone", "-q", origin, work])
+        commit(work, "a.txt")
+        git(["push", "-q", "-u", "origin", "main"], in: work)
+        git(["clone", "-q", origin, behind])
+        commit(work, "b.txt"); commit(work, "c.txt")
+        git(["push", "-q", "origin", "main"], in: work)
+        git(["fetch", "-q"], in: behind)
+        // a graft that would cut origin/main from its parents, and a shallow file
+        let tip = git(["rev-parse", "origin/main"], in: behind).trimmingCharacters(in: .whitespacesAndNewlines)
+        try (tip + "\n").write(toFile: base + "/grafts", atomically: true, encoding: .utf8)
+        try (tip + "\n").write(toFile: base + "/shallow", atomically: true, encoding: .utf8)
+        setenv("GIT_GRAFT_FILE", base + "/grafts", 1); setenv("GIT_SHALLOW_FILE", base + "/shallow", 1)
+        defer { unsetenv("GIT_GRAFT_FILE"); unsetenv("GIT_SHALLOW_FILE") }
+        let env = ProcessGitInfo.environment(for: behind)
+        XCTAssertNil(env["GIT_GRAFT_FILE"]); XCTAssertNil(env["GIT_SHALLOW_FILE"])
+        XCTAssertEqual(ProcessGitInfo().commitsBehindUpstream(of: behind), 2)
+    }
+
     // spec-example: local-copy-source / upstream kinds
     func testUpstreamKinds() {
         let origin = base + "/origin.git", work = base + "/work", behind = base + "/behind", fresh = base + "/fresh"
@@ -78,6 +100,16 @@ final class GitInfoTests: XCTestCase {
         // the local branch main as the upstream
         git(["checkout", "-q", "-b", "feature"], in: fresh)
         git(["branch", "-q", "--set-upstream-to=main"], in: fresh)
+        XCTAssertNil(info.commitsBehindUpstream(of: fresh))
+        // a branch of the remote `other` whose fetch maps it under refs/remotes/origin/
+        git(["remote", "add", "other", origin], in: fresh)
+        git(["config", "remote.other.fetch", "+refs/heads/*:refs/remotes/origin/other-*"], in: fresh)
+        git(["fetch", "-q", "other"], in: fresh)
+        git(["checkout", "-q", "-b", "viaother"], in: fresh)
+        git(["config", "branch.viaother.remote", "other"], in: fresh)
+        git(["config", "branch.viaother.merge", "refs/heads/main"], in: fresh)
+        XCTAssertEqual(git(["rev-parse", "--symbolic-full-name", "@{upstream}"], in: fresh)
+            .trimmingCharacters(in: .whitespacesAndNewlines), "refs/remotes/origin/other-main")
         XCTAssertNil(info.commitsBehindUpstream(of: fresh))
         // no upstream
         git(["checkout", "-q", "-b", "lonely"], in: fresh)
