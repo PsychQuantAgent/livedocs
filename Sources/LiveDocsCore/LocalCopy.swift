@@ -181,7 +181,10 @@ public struct LocalCopyLocator: LocalCopyLocating {
                   let again = LocalPath.real(dir), LocalPath.same(again, root) else { continue }
             // A clone that is the home directory or contains it is never used: listing
             // `~` must not make the whole home readable.
-            if let realHome = LocalPath.real(home), LocalPath.isInside(realHome, root: root) { continue }
+            // (a home that exists but whose real path cannot be told is treated as possibly inside)
+            let realHome = LocalPath.real(home)
+            if realHome == nil && FileManager.default.fileExists(atPath: home) { continue }
+            if let realHome, LocalPath.isInside(realHome, root: root) { continue }
             // git runs only on the clone's own data: not for a partial clone (it may fetch
             // missing objects), nor when the config includes other files, the object store
             // borrows from another one, or `commondir` points at another repository's data.
@@ -591,7 +594,7 @@ public enum LocalCopyReader {
             out += (kept == 0 ? "" : "\n") + line
             used += add; kept += 1
         }
-        if kept < lines.count { out += "\n\n[...truncated at \(cap) bytes; raise max_bytes for the rest]" }
+        if kept < lines.count { out += TextSanitize.truncationNote(cap) }
         return out
     }
 

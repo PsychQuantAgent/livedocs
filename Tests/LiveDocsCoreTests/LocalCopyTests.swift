@@ -918,6 +918,9 @@ final class LocalCopyTests: XCTestCase {
     func testPathBytesThatAreNotUTF8() {
         XCTAssertNil(LocalPath.string(fromPathBytes: [0x2F, 0x61, 0xFF]))
         XCTAssertEqual(LocalPath.string(fromPathBytes: Array("/a".utf8)), "/a")
+        // the C-string path every system call result goes through
+        let raw: [CChar] = [0x2F, 0x61, CChar(bitPattern: 0xFF), 0]
+        XCTAssertNil(raw.withUnsafeBufferPointer { LocalPath.string(fromCString: $0.baseAddress!) })
     }
 
     // spec-example: local-copy-source / clone-roots location
