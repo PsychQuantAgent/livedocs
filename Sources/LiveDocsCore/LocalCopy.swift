@@ -194,7 +194,8 @@ public struct LocalCopyLocator: LocalCopyLocating {
             let (name, market) = (parts[0], parts[1])
             guard let record = records.first(where: { r in
                       guard let path = r["installPath"] as? String, let real = LocalPath.real(path) else { return false }
-                      return LocalPath.isInside(real, root: cacheRoot)
+                      // strictly inside: the cache directory itself is no plugin's install directory
+                      return real != cacheRoot && LocalPath.isInside(real, root: cacheRoot)
                   }),
                   let path = record["installPath"] as? String, let root = LocalPath.real(path),
                   LocalPath.isDirectory(root) else { continue }

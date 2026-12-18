@@ -58,7 +58,7 @@ When a GitHub repository cannot be read anonymously (typically because it is pri
 
 ### Requirement: Installed plugins are found by repository identity from local records
 
-The system SHALL find installed plugins of a repository only from records already on the machine, without network access: the marketplace list (`known_marketplaces.json`) gives each marketplace's source repository; the marketplace's own plugin list (`.claude-plugin/marketplace.json` inside the marketplace's local directory) gives each plugin's source, where a relative path means the marketplace's repository and a `github` object means the repository it names; the installed-plugin record (`installed_plugins.json`) gives each installed plugin's install directory and version. Repository identity SHALL be compared as `owner/name`, case-insensitively and exactly, never as a substring of a URL. The version SHALL be the one in the installed-plugin record. An install directory SHALL be used only when it exists and its real path lies inside the plugin cache directory of those records. A record that is missing, unreadable, or not in the expected shape SHALL yield no local copy and SHALL NOT make `resolve_source` fail.
+The system SHALL find installed plugins of a repository only from records already on the machine, without network access: the marketplace list (`known_marketplaces.json`) gives each marketplace's source repository; the marketplace's own plugin list (`.claude-plugin/marketplace.json` inside the marketplace's local directory) gives each plugin's source, where a relative path means the marketplace's repository and a `github` object means the repository it names; the installed-plugin record (`installed_plugins.json`) gives each installed plugin's install directory and version. Repository identity SHALL be compared as `owner/name`, case-insensitively and exactly, never as a substring of a URL. The version SHALL be the one in the installed-plugin record. An install directory SHALL be used only when it exists and its real path lies strictly inside the plugin cache directory of those records (the cache directory itself is not an install directory). A record that is missing, unreadable, or not in the expected shape SHALL yield no local copy and SHALL NOT make `resolve_source` fail.
 
 #### Scenario: A plugin from a relative source belongs to its marketplace's repository
 
@@ -85,6 +85,7 @@ The system SHALL find installed plugins of a repository only from records alread
 | `known_marketplaces.json` has no entry for the plugin's marketplace | no local copy, no error |
 | install directory does not exist | no local copy, no error |
 | install directory's real path is outside the plugin cache directory | no local copy, no error |
+| install directory is the plugin cache directory itself | no local copy, no error |
 
 ### Requirement: Clones are found only under roots the user listed
 

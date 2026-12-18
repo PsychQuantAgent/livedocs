@@ -226,9 +226,6 @@ final class CheLiveDocsMCPServer {
         }
     }
 
-    /// Resolve the directory to introspect a runtime for. An explicit `path` must
-    /// exist and be a directory (else a clear error, rather than silently reading
-    /// the wrong place); with no path we fall back to the server's cwd.
     /// Parse the `repo` argument of resolve_source: `owner/name`, or an error naming
     /// that form.
     static func parseRepo(_ text: String) throws -> RepoID {
@@ -236,6 +233,9 @@ final class CheLiveDocsMCPServer {
         return repo
     }
 
+    /// Resolve the directory to introspect a runtime for. An explicit `path` must
+    /// exist and be a directory (else a clear error, rather than silently reading
+    /// the wrong place); with no path we fall back to the server's cwd.
     private func runtimeCwd(_ path: String?) throws -> String {
         guard let path, !path.isEmpty else { return FileManager.default.currentDirectoryPath }
         var isDir: ObjCBool = false

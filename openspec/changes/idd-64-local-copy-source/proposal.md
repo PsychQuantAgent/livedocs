@@ -7,7 +7,7 @@
 - `resolve_source` 新增選填參數 `repo`（`owner/name`）。給了 `repo` 時，先匿名讀一次 GitHub 上的 repo 頁面：讀得到就照現在的方式列出 repo 來源；回 404 或連不上，才列出身分對得上的本機副本，成為一種新的來源（`localCopy`）。
 - 本機副本依序找：先找 Claude Code 已安裝的 plugin（從 Claude Code 在本機的 marketplace 與安裝紀錄比對 `owner/repo`），沒有才找 `$XDG_CONFIG_HOME/livedocs/clone-roots`（預設 `~/.config/livedocs/clone-roots`）列出的資料夾本身或其下一層的 git clone（`origin` 對上 `owner/repo`）。沒有設定檔就不找 clone。
 - 本機副本來源寫明是哪一份（plugin `名稱@marketplace` 與安裝版號，或 clone 與 HEAD）、上次同步時的遠端（plugin：marketplace 本機紀錄的版號；clone：上次 fetch 到的 upstream），以及遠端是否較新。判斷只用本機資料，不連網、不用使用者的帳號。
-- `fetch_docs` 接受 `local+github://owner/name/<相對路徑>`：重新定位該 repo 的本機副本，只在副本根目錄內讀檔（`realpath` 後必須仍在根目錄內、跟著 symlink 出界就拒絕、有大小上限、內容走 `TextSanitize`）；路徑指向資料夾時回傳那一層的檔名清單（有上限）。
+- `fetch_docs` 接受 `local+plugin://<plugin>@<marketplace>/<相對路徑>` 與 `local+clone://<owner>/<name>/<相對路徑>`（`resolve_source` 列出的來源 url）：重新定位該副本，只在副本根目錄內讀檔（`realpath` 後必須仍在根目錄內、跟著 symlink 出界就拒絕、有大小上限、內容走 `TextSanitize`）；路徑指向資料夾時回傳那一層的檔名清單（有上限）。
 - look-up skill（`plugins/livedocs/skills/look-up/SKILL.md`）的 has-local 加上「私有 repo 的文件」：傳 `repo` 給 `resolve_source`、用 `fetch_docs` 讀本機副本；遠端較新時照既有的版本協調先問使用者要不要更新，更新由 agent 在使用者同意後執行，MCP 不更新任何東西。
 - 沒給 `repo` 的查詢、`fetch_docs` 的 http(s) 網址，行為與回傳完全不變。
 

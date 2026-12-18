@@ -59,9 +59,9 @@ MCP server 由 plugin 的 `.mcp.json` 啟動，使用者改不到那裡的環境
 **介面**
 
 - `DiscoveryRequest.repo: String?`；`DiscoveryEngine.init(http:localCopies:)`，`localCopies` 預設 `nil`（沒有定位器時 `repo` 只做遠端那一半）。
-- `SourceKind.localCopy`；`DiscoverySource` 加選填的 `local: LocalCopyInfo?`。
-- `LocalCopy`（`copy`、`root`、`version`、`remoteVersion`、`remoteNewer: Bool?`、`asOf`、`url`）。
-- 協定 `LocalCopyLocating`：`copies(ofRepo:) -> [LocalCopy]`、`copy(forAddress:) -> LocalCopy?`。實作 `LocalCopyLocator(claudeDir:cloneRootsFile:home:git:)`。
+- `SourceKind.localCopy`；`DiscoverySource` 加選填的 `local: LocalCopy?`。
+- `LocalCopy`（`kind`、`copy`、`root`、`version`、`remoteVersion`、`remoteNewer: Bool?`、`asOf`、`address`）。
+- 協定 `LocalCopyLocating`：`copies(ofRepo:) -> [LocalCopy]`、`installedPlugin(name:marketplace:) -> LocalCopy?`、`clone(ofRepo:) -> LocalCopy?`。實作 `LocalCopyLocator(claudeDir:cloneRootsFile:home:git:)`。
 - 協定 `GitInfoReading`：`head(of:) -> String?`、`commitsBehindUpstream(of:) -> Int?`。
 - `LocalCopyReader.read(address:locator:maxBytes:) throws -> String`：邊界檢查、讀檔或列資料夾。
 

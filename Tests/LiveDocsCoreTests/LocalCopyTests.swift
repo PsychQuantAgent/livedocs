@@ -141,6 +141,11 @@ final class LocalCopyTests: XCTestCase {
         try? FileManager.default.removeItem(atPath: fx.claudeDir + "/plugins/installed_plugins.json")
         try fx.install("p1", "market-a", version: "0.1.0", installPath: fx.base + "/elsewhere/p1")
         XCTAssertEqual(fx.locator().copies(ofRepo: target), [])
+
+        // install directory is the plugin cache directory itself
+        try? FileManager.default.removeItem(atPath: fx.claudeDir + "/plugins/installed_plugins.json")
+        try fx.install("p1", "market-a", version: "0.1.0", installPath: fx.claudeDir + "/plugins/cache")
+        XCTAssertEqual(fx.locator().copies(ofRepo: target), [])
     }
 
     // spec-example: local-copy-source / clone lookup cases
@@ -197,6 +202,7 @@ final class LocalCopyTests: XCTestCase {
         let copies = fx.locator().copies(ofRepo: repo("example-org/private-tools"))
         XCTAssertEqual(copies.map(\.copy), ["docs-plugin@example-market"])
         XCTAssertEqual(copies.map(\.kind), [.plugin])
+        XCTAssertEqual(copies.map(\.address), ["local+plugin://docs-plugin@example-market/"])
     }
 
     // spec-example: local-copy-source / plugin version comparison
@@ -235,6 +241,7 @@ final class LocalCopyTests: XCTestCase {
             XCTAssertEqual(copy?.version, "abc1234")
             XCTAssertEqual(copy?.remoteNewer, expected, "behind \(String(describing: behind))")
             XCTAssertEqual(copy?.asOf, "last fetch")
+            XCTAssertEqual(copy?.address, "local+clone://example-org/private-tools/")
         }
     }
 
@@ -296,6 +303,32 @@ final class LocalCopyTests: XCTestCase {
         XCTAssertThrowsError(try read("image.png")) { error in
             XCTAssertEqual(error as? LocalCopyError, .notUTF8("local+plugin://docs-plugin@example-market/image.png"))
         }
+    }
+
+    // spec-example: local-copy-source / path boundary cases
+    func testCloneAddressesReadInsideTheClone() throws {
+        try fx.clone(at: fx.home + "/code/private-tools", origin: "https://github.com/example-org/private-tools")
+        try fx.cloneRoots(["~/code"])
+        let loc = fx.locator()
+        XCTAssertEqual(try LocalCopyReader.read(address: "local+clone://example-org/private-tools/README.md",
+                                                locator: loc, maxBytes: 200_000), "# clone\n")
+        XCTAssertThrowsError(try LocalCopyReader.read(address: "local+clone://example-org/private-tools/../x",
+                                                      locator: loc, maxBytes: 200_000))
+        XCTAssertThrowsError(try LocalCopyReader.read(address: "local+clone://example-org/private-tools/.git/config",
+                                                      locator: loc, maxBytes: 200_000))
+    }
+
+    // spec-example: local-copy-source / directory listing
+    func testDirectoryListingStopsAt500Names() throws {
+        try fx.marketplace("example-market", repo: "example-org/private-tools", plugins: [("docs-plugin", #""./plugin""#, nil)])
+        let root = try fx.install("docs-plugin", "example-market", version: "0.3.0")
+        try FileManager.default.createDirectory(atPath: root + "/many", withIntermediateDirectories: true)
+        for i in 0..<501 { FileManager.default.createFile(atPath: root + String(format: "/many/f%03d.md", i), contents: nil) }
+        let lines = try read("many/").split(separator: "\n").map(String.init)
+        XCTAssertEqual(lines.count, 501)
+        XCTAssertEqual(lines.first, "f000.md")
+        XCTAssertEqual(lines[499], "f499.md")
+        XCTAssertEqual(lines.last, "(1 more entries not listed)")
     }
 
     // spec-example: local-copy-source / directory listing

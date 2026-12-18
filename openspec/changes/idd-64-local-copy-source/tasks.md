@@ -33,9 +33,11 @@
 ## 5. look-up skill 與文件
 
 - [x] 5.1 [after: 4.2] `plugins/livedocs/skills/look-up/SKILL.md` 的 has-local 加「私有 repo 的文件」：傳 `repo` 給 `resolve_source`、用 `fetch_docs` 讀 `localCopy`、遠端較新時先問要不要更新且由 agent 在同意後執行、`remote_newer` 為 null 時照實說；驗證：內容審閱（對照規格的 look-up skill requirement，No executable check；Requirement: The look-up skill routes private repository documentation to local copies）
+  - spectra-exclude: local-copy-source / A private plugin's references are read locally | the skill is prose the model follows; a test can only check that words exist in the file, not that the model routes by them
 - [x] 5.2 [after: 4.2] `README.md` 寫明 `repo` 參數、兩種本機位址、clone-roots 設定檔的位置與格式、只讀本機與不用帳號；驗證：內容審閱，文中只用代稱、不含本機絕對路徑
 - [x] 5.3 [after: 5.1, 5.2] 本機 CI：`swift test` 全過，新測試檔都帶 `spec-example:` 標記；驗證：`swift test` 的輸出與 `grep -r "spec-example: local-copy-source" Tests` 列出 15 個 Example
 
 ## 6. 安全審查的追加（apply 途中）
 
 - [x] 6.1 [after: 2.3] 依背景安全審查補上兩條限制並寫進規格：`fetch_docs` 拒絕任何一段以 `.` 開頭的路徑（請求與解析後的實際路徑都檢查），clone 的 real path 等於或包含家目錄時不採用；在 1.3、1.7 的測試加對應的列（`spec-example: local-copy-source / clone lookup cases`、`spec-example: local-copy-source / path boundary cases`）；驗證：`swift test --filter LocalCopyTests` 實作前失敗、實作後通過（Requirement: fetch_docs reads a local copy only inside its root；Requirement: Clones are found only under roots the user listed）
+- [x] 6.2 [after: 6.1] 依 spectra-verify 的意見：安裝目錄等於 plugin cache 本身時不採用（規格與 1.2 加一列）；補定位器實際產生的位址、從 clone 讀檔與 clone 位址出界、500 個名稱上限的測試；proposal 與 design 的名稱對齊程式；`parseRepo` 移到自己的註解下；驗證：`swift test` 全過（Requirement: Installed plugins are found by repository identity from local records；Requirement: fetch_docs reads a local copy only inside its root）
