@@ -68,7 +68,7 @@ final class CheLiveDocsMCPServer {
                         "ecosystem": ecosystemEnum,
                         "version": versionProp,
                         "docs_url": .object(["type": .string("string"), "description": .string("Explicit docs host/URL to probe for llms.txt, e.g. https://hono.dev")]),
-                        "repo": .object(["type": .string("string"), "description": .string("A GitHub repository as owner/name. When its page cannot be read anonymously, its local copies are listed as localCopy sources (read them with fetch_docs).")]),
+                        "repo": .object(["type": .array([.string("string"), .string("null")]), "description": .string("A GitHub repository as owner/name. When its page cannot be read anonymously, its local copies are listed as localCopy sources (read them with fetch_docs).")]),
                         "fetch_top": .object(["type": .string("boolean"), "description": .string("Also fetch the top-ranked source's raw content in this same call (#59) — saves the second round-trip for docs/config questions. Sanitized + truncated like fetch_docs.")]),
                         "max_bytes": .object(["type": .string("integer"), "description": .string("With fetch_top: truncation cap for the fetched content (default 200000)")])
                     ])

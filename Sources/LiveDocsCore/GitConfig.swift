@@ -102,8 +102,7 @@ enum GitConfig {
                 }
                 guard !atEnd else { return false }
                 i += 1
-                sub = s
-                skipBlanks()
+                sub = s   // git requires `]` right after the closing quote: no blanks here
             } else if let dot = name.firstIndex(of: ".") {
                 sub = String(name[name.index(after: dot)...]).lowercased()
                 name = String(name[..<dot])

@@ -163,6 +163,16 @@ final class LocalCopyToolTests: XCTestCase {
         XCTAssertNotNil(properties["repo"])
     }
 
+    // spec-example: local-copy-source / repo in the schema
+    func testRepoInTheSchema() throws {
+        let tool = try XCTUnwrap(CheLiveDocsMCPServer.defineTools().first { $0.name == "resolve_source" })
+        guard case .object(let schema) = tool.inputSchema,
+              case .object(let properties)? = schema["properties"],
+              case .object(let repo)? = properties["repo"] else { return XCTFail("no repo property") }
+        guard case .array(let types)? = repo["type"] else { return XCTFail("type is not a list: \(String(describing: repo["type"]))") }
+        XCTAssertEqual(Set(types.compactMap { $0.stringValue }), ["string", "null"])
+    }
+
     /// The `local` object rides only on a localCopy source; other sources are unchanged.
     func testLocalObjectOnlyOnLocalCopySources() throws {
         let copy = LocalCopy(kind: .plugin, copy: "docs-plugin@example-market", root: "/nonexistent/root",

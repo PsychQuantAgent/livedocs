@@ -289,7 +289,8 @@ public struct LocalCopyLocator: LocalCopyLocating {
     /// directory's, in file order then name order. A clone has a `.git` directory that is
     /// not a symbolic link. No file → nothing.
     private func cloneCandidates() -> [(path: String, real: String)] {
-        guard let text = try? String(contentsOfFile: cloneRootsFile, encoding: .utf8) else { return [] }
+        guard !LocalPath.hasNUL(cloneRootsFile),
+              let text = try? String(contentsOfFile: cloneRootsFile, encoding: .utf8) else { return [] }
         var out: [(path: String, real: String)] = []
         // a line ends at a line feed (a carriage return right before it is dropped); every
         // other character, U+2028 included, belongs to the line
@@ -298,11 +299,14 @@ public struct LocalCopyLocator: LocalCopyLocating {
             // used as written: spaces and tabs can be part of a folder's name
             // only a CR right before a line feed is dropped (the last piece has no line feed)
             var line = raw.hasSuffix("\r") && index < lines.count - 1 ? String(raw.dropLast()) : raw
-            if line.allSatisfy({ $0 == " " || $0 == "\t" }) || line.hasPrefix("#") { continue }
+            // judged by bytes: a name starting with a combining mark joins the Character before it
+            if line.allSatisfy({ $0 == " " || $0 == "\t" }) || line.utf8.first == UInt8(ascii: "#") { continue }
             // a NUL would end the path early in every system call: such a line names nothing
             if LocalPath.hasNUL(line) { continue }
-            if line.hasPrefix("~/") { line = home + line.dropFirst(1) }   // `~` alone is not expanded
-            guard line.hasPrefix("/") else { continue }
+            if line.utf8.starts(with: "~/".utf8) {   // `~` alone is not expanded
+                line = home + String(decoding: Array(line.utf8.dropFirst(1)), as: UTF8.self)
+            }
+            guard line.utf8.first == UInt8(ascii: "/") else { continue }
             while line.count > 1 && line.hasSuffix("/") { line.removeLast() }
             guard let listedReal = LocalPath.real(line) else { continue }
             if LocalPath.isRealDirectory(listedReal + "/.git") {
@@ -504,8 +508,9 @@ public enum LocalCopyReader {
     /// for tests that change the file system between the check and the open.
     static func read(address: String, locator: LocalCopyLocating, maxBytes: Int,
                      afterResolving: (String) throws -> Void) throws -> String {
+        // a NUL is refused before any copy is looked up
+        if LocalPath.hasNUL(address) { throw LocalCopyError.malformedAddress(address) }
         let (copy, path) = try locate(address: address, locator: locator)
-        if LocalPath.hasNUL(path) { throw LocalCopyError.malformedAddress(address) }
         if path.utf8.first == UInt8(ascii: "/") { throw LocalCopyError.outsideRoot(address) }
         // Hidden components (`.git`, `.env`, …) are never read: a clone's `.git/config`
         // can hold credentials in a remote URL.
@@ -540,13 +545,16 @@ public enum LocalCopyReader {
         case S_IFDIR:
             let all = try listing(of: fd, address: address)
             // a name holding a control character would read as two lines, or hide the notes below
-            let names = all.filter { !$0.unicodeScalars.contains {
-                $0.value < 0x20 || $0.value == 0x7F || $0.value == 0x2028 || $0.value == 0x2029 } }
+            // only names that read back the same entry: none the sanitization would change
+            let names = all.filter { name in
+                !name.unicodeScalars.contains { $0.value < 0x20 || $0.value == 0x7F || $0.value == 0x2028 || $0.value == 0x2029 }
+                    && TextSanitize.forModel(name) == name
+            }
             let hidden = all.count - names.count
             var lines = Array(names.prefix(maxListing))
             if names.count > maxListing { lines.append("(\(names.count - maxListing) more entries not listed)") }
-            if hidden == 1 { lines.append("(1 entry with a control character in its name not listed)") }
-            if hidden > 1 { lines.append("(\(hidden) entries with a control character in their names not listed)") }
+            if hidden == 1 { lines.append("(1 entry not listed: its name cannot be shown as written)") }
+            if hidden > 1 { lines.append("(\(hidden) entries not listed: their names cannot be shown as written)") }
             return TextSanitize.truncateUTF8(TextSanitize.forModel(lines.joined(separator: "\n")), maxBytes: maxBytes)
         case S_IFREG:
             if Int64(st.st_size) > Int64(maxFileBytes) { throw LocalCopyError.tooLarge(address) }

@@ -432,6 +432,22 @@ final class LocalCopyTests: XCTestCase {
             try f.cloneRoots(["~"])
             XCTAssertNil(f.locator().clone(ofRepo: target))
         }
+        // `~/` is judged by bytes: a folder whose name starts with a combining mark
+        do {
+            let f = try LocalCopyFixture(); defer { f.remove() }
+            try f.clone(at: f.home + "/\u{301}code/private-tools", origin: "https://github.com/example-org/private-tools")
+            try f.cloneRoots(["~/\u{301}code"])
+            XCTAssertEqual(f.locator().clone(ofRepo: target)?.copy, f.home + "/\u{301}code/private-tools")
+        }
+        // a clone-roots file path holding NUL names no file
+        do {
+            let f = try LocalCopyFixture(); defer { f.remove() }
+            try f.clone(at: f.home + "/code/private-tools", origin: "https://github.com/example-org/private-tools")
+            try f.cloneRoots(["~/code"])
+            let loc = LocalCopyLocator(claudeDir: f.claudeDir, cloneRootsFile: f.cloneRootsFile + "\u{0}x",
+                                       home: f.home, git: FakeGit())
+            XCTAssertNil(loc.clone(ofRepo: target))
+        }
         // U+2028 belongs to the folder's name; only a line feed ends a line
         do {
             let f = try LocalCopyFixture(); defer { f.remove() }
@@ -478,11 +494,14 @@ final class LocalCopyTests: XCTestCase {
             ("\turl = https://github.com/example-org/other-tools\n\turl = https://github.com/example-org/private-tools", false),
             ("\turl = \" https://github.com/example-org/private-tools\"", false),
             ("\turl = \\\n\t    https://github.com/example-org/private-tools", true),
+            ("HEADER [remote \"origin\" ]\n\turl = https://github.com/example-org/private-tools", false),
         ]
         for (line, found) in lines {
             let f = try LocalCopyFixture(); defer { f.remove() }
             // a byte order mark belongs at the very start of the file
-            let text = line.hasPrefix("\u{FEFF}")
+            let text = line.hasPrefix("HEADER ")
+                ? String(line.dropFirst("HEADER ".count)) + "\n"
+                : line.hasPrefix("\u{FEFF}")
                 ? "\u{FEFF}[remote \"origin\"]\n" + line.dropFirst() + "\n"
                 : "[remote \"origin\"]\n" + line + "\n"
             try f.write(f.home + "/code/private-tools/.git/config", text)
@@ -834,10 +853,37 @@ final class LocalCopyTests: XCTestCase {
         let root = try readableCopy()
         try fx.write(root + "/odd/a.md", "a")
         try fx.write(root + "/odd/b\nc.md", "b")
-        XCTAssertEqual(try read("odd/"), "a.md\n(1 entry with a control character in its name not listed)")
+        XCTAssertEqual(try read("odd/"), "a.md\n(1 entry not listed: its name cannot be shown as written)")
         // a line or paragraph separator reads as a line break too
         try fx.write(root + "/odd/d\u{2028}e.md", "d")
-        XCTAssertEqual(try read("odd/"), "a.md\n(2 entries with a control character in their names not listed)")
+        XCTAssertEqual(try read("odd/"), "a.md\n(2 entries not listed: their names cannot be shown as written)")
+    }
+
+    // spec-example: local-copy-source / names the sanitization would change
+    func testNamesTheSanitizationWouldChange() throws {
+        let root = try readableCopy()
+        try fx.write(root + "/odd/a.md", "a")
+        try fx.write(root + "/odd/b\u{202E}c.md", "b")
+        XCTAssertEqual(try read("odd/"), "a.md\n(1 entry not listed: its name cannot be shown as written)")
+    }
+
+    // spec-example: local-copy-source / NUL before lookup
+    func testNULBeforeLookup() {
+        let address = "local+plugin://missing-plugin@example-market/a\u{0}"
+        XCTAssertThrowsError(try LocalCopyReader.read(address: address, locator: fx.locator(), maxBytes: 200_000)) { error in
+            XCTAssertEqual(error as? LocalCopyError, .malformedAddress(address))
+        }
+    }
+
+    // spec-example: local-copy-source / clone-roots location
+    func testCloneRootsLocation() {
+        let git = FakeGit()
+        XCTAssertEqual(LocalCopyLocator.standard(git: git, environment: ["HOME": "/h", "XDG_CONFIG_HOME": "/x"]).cloneRootsFile,
+                       "/x/livedocs/clone-roots")
+        XCTAssertEqual(LocalCopyLocator.standard(git: git, environment: ["HOME": "/h"]).cloneRootsFile,
+                       "/h/.config/livedocs/clone-roots")
+        XCTAssertEqual(LocalCopyLocator.standard(git: git, environment: ["HOME": "/h", "XDG_CONFIG_HOME": "relative"]).cloneRootsFile,
+                       "/h/.config/livedocs/clone-roots")
     }
 
     // spec-example: local-copy-source / listing limit

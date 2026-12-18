@@ -134,8 +134,9 @@ from the copy already on your machine, without publishing anything and without y
   stay inside the copy after symbolic links are resolved, no component may start with `.`
   (`.git`, `.env`, …), and the file that is opened is checked again after opening. Only regular
   files (at most 10,000,000 bytes, UTF-8) and folders are read; a folder returns its entry names,
-  with `/` only on real subfolders (links are not followed) and a separate count of names holding
-  a control character, which are not listed. Text is sanitized like fetched web
+  with `/` only on real subfolders (links are not followed); a name that cannot be shown as written
+  (a control character, a line separator, or anything the text sanitizing would change) is not
+  listed but counted, so every listed name reads back the same entry. Text is sanitized like fetched web
   content.
 - livedocs never updates a copy. When the remote is newer, the `look-up` skill asks you first and
   runs the update only if you agree; if the update fails it says so and answers from the copy as
