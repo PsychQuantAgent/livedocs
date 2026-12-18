@@ -1,21 +1,21 @@
 ## 1. 本機副本定位與讀檔的測試（LiveDocsCore，先寫、先看到失敗）
 
-- [ ] 1.1 在 `Tests/LiveDocsCoreTests/LocalCopyTests.swift` 加測試：一個 marketplace 用相對路徑 source 與 `github` 物件 source 時，依 `owner/name` 不分大小寫精確比對找得到或找不到已安裝的 plugin，表格每一列一個斷言；標記 `spec-example: local-copy-source / identity comparisons`；驗證：`swift test --filter LocalCopyTests` 在實作前失敗、實作後通過
-- [ ] 1.2 同檔加測試：`installed_plugins.json` 缺、不是 JSON、marketplace 沒有紀錄、安裝目錄不存在、安裝目錄的 realpath 在 plugin cache 之外，五種都回「沒有本機副本」且不拋錯；標記 `spec-example: local-copy-source / unreadable records yield no copy`；驗證同 1.1
-- [ ] 1.3 同檔加測試：clone-roots 檔不存在、列出上層資料夾、列出 clone 本身、clone 在兩層以下、相對路徑、`#` 註解、`git@` 形式的 origin、非 github host，八種情況的找到與否；標記 `spec-example: local-copy-source / clone lookup cases`；驗證同 1.1
-- [ ] 1.4 同檔加測試：同一個 repo 同時有已安裝的 plugin 與列出的 clone 時只回 plugin；標記 `spec-example: local-copy-source / plugin before clone`；驗證同 1.1
-- [ ] 1.5 同檔加測試：已安裝版號與 marketplace 版號的比較（相同、較新、`0.10.0` 對 `0.9.0`、缺、非數字）得出 no / yes / no / unknown / unknown；標記 `spec-example: local-copy-source / plugin version comparison`；驗證同 1.1
-- [ ] 1.6 同檔加測試：用假的 `GitInfoReading` 回 `0`、`3`、失敗，clone 來源的 `remoteNewer` 是 false / true / nil；標記 `spec-example: local-copy-source / clone upstream comparison`；驗證同 1.1
-- [ ] 1.7 同檔加測試：`LocalCopyReader` 對檔案、資料夾、空路徑、`..` 出界、symlink 出界、symlink 在根內、絕對路徑、超過 10,000,000 bytes、非 UTF-8，九種情況的讀到或拒絕；標記 `spec-example: local-copy-source / path boundary cases`；驗證同 1.1
-- [ ] 1.8 同檔加測試：根目錄有 `README.md`、`.claude-plugin/`、`references/`、`skills/` 時，資料夾清單依序是 `README.md`、`references/`、`skills/`；標記 `spec-example: local-copy-source / directory listing`；驗證同 1.1
-- [ ] 1.9 同檔加測試：檔案含 ANSI escape 與 RTL override 字元，讀出的內容不含它們；標記 `spec-example: local-copy-source / content is sanitized`；驗證同 1.1
-- [ ] 1.10 同檔加測試：`local+plugin://missing-plugin@example-market/README.md` 被拒，錯誤訊息含該位址；標記 `spec-example: local-copy-source / unknown copy`；驗證同 1.1
+- [x] 1.1 在 `Tests/LiveDocsCoreTests/LocalCopyTests.swift` 加測試：一個 marketplace 用相對路徑 source 與 `github` 物件 source 時，依 `owner/name` 不分大小寫精確比對找得到或找不到已安裝的 plugin，表格每一列一個斷言；標記 `spec-example: local-copy-source / identity comparisons`；驗證：`swift test --filter LocalCopyTests` 在實作前失敗、實作後通過
+- [x] 1.2 同檔加測試：`installed_plugins.json` 缺、不是 JSON、marketplace 沒有紀錄、安裝目錄不存在、安裝目錄的 realpath 在 plugin cache 之外，五種都回「沒有本機副本」且不拋錯；標記 `spec-example: local-copy-source / unreadable records yield no copy`；驗證同 1.1
+- [x] 1.3 同檔加測試：clone-roots 檔不存在、列出上層資料夾、列出 clone 本身、clone 在兩層以下、相對路徑、`#` 註解、`git@` 形式的 origin、非 github host，八種情況的找到與否；標記 `spec-example: local-copy-source / clone lookup cases`；驗證同 1.1
+- [x] 1.4 同檔加測試：同一個 repo 同時有已安裝的 plugin 與列出的 clone 時只回 plugin；標記 `spec-example: local-copy-source / plugin before clone`；驗證同 1.1
+- [x] 1.5 同檔加測試：已安裝版號與 marketplace 版號的比較（相同、較新、`0.10.0` 對 `0.9.0`、缺、非數字）得出 no / yes / no / unknown / unknown；標記 `spec-example: local-copy-source / plugin version comparison`；驗證同 1.1
+- [x] 1.6 同檔加測試：用假的 `GitInfoReading` 回 `0`、`3`、失敗，clone 來源的 `remoteNewer` 是 false / true / nil；標記 `spec-example: local-copy-source / clone upstream comparison`；驗證同 1.1
+- [x] 1.7 同檔加測試：`LocalCopyReader` 對檔案、資料夾、空路徑、`..` 出界、symlink 出界、symlink 在根內、絕對路徑、超過 10,000,000 bytes、非 UTF-8，九種情況的讀到或拒絕；標記 `spec-example: local-copy-source / path boundary cases`；驗證同 1.1
+- [x] 1.8 同檔加測試：根目錄有 `README.md`、`.claude-plugin/`、`references/`、`skills/` 時，資料夾清單依序是 `README.md`、`references/`、`skills/`；標記 `spec-example: local-copy-source / directory listing`；驗證同 1.1
+- [x] 1.9 同檔加測試：檔案含 ANSI escape 與 RTL override 字元，讀出的內容不含它們；標記 `spec-example: local-copy-source / content is sanitized`；驗證同 1.1
+- [x] 1.10 同檔加測試：`local+plugin://missing-plugin@example-market/README.md` 被拒，錯誤訊息含該位址；標記 `spec-example: local-copy-source / unknown copy`；驗證同 1.1
 
 ## 2. 本機副本定位與讀檔的實作（LiveDocsCore）
 
-- [ ] 2.1 [after: 1.1, 1.2, 1.4, 1.5] 新增 `Sources/LiveDocsCore/LocalCopy.swift`：`LocalCopy`、協定 `LocalCopyLocating`、`LocalCopyLocator` 讀 Claude 目錄的 `known_marketplaces.json`、marketplace clone 的 `.claude-plugin/marketplace.json`、`installed_plugins.json`，依身分找已安裝的 plugin，版號取安裝紀錄，安裝目錄須存在且 realpath 在 `<Claude 目錄>/plugins/cache/` 內，紀錄壞掉時回空；驗證：1.1、1.2、1.4、1.5 通過（Requirement: Installed plugins are found by repository identity from local records；Decision: 定位器在 LiveDocsCore，git 資訊由 MCP 層注入）
-- [ ] 2.2 [after: 1.3, 1.6, 2.1] 同檔加 clone 查找：讀 clone-roots 檔（XDG 路徑、`~/` 展開、註解與相對路徑略過），只看列出的資料夾本身與下一層，比對 `.git/config` 的 origin，`GitInfoReading` 注入 HEAD 與落後 upstream 的 commit 數；沒有 plugin 時才找 clone；驗證：1.3、1.4、1.6 通過（Requirement: Clones are found only under roots the user listed；Requirement: A local-copy source states which copy it is and the remote as of the last sync；Decision: clone 根目錄放在 XDG 設定檔，不用環境變數）
-- [ ] 2.3 [after: 1.7, 1.8, 1.9, 1.10, 2.2] 同檔加 `LocalCopyReader`：解析 `local+plugin://` 與 `local+clone://` 位址、重新定位副本、realpath 邊界、10,000,000 bytes 上限、UTF-8、`TextSanitize.forModel` 與 `truncateUTF8`、資料夾清單（排序、`/`、不含 `.` 開頭、最多 500）、找不到副本時的錯誤；驗證：1.7 到 1.10 通過（Requirement: fetch_docs reads a local copy only inside its root）
+- [x] 2.1 [after: 1.1, 1.2, 1.4, 1.5] 新增 `Sources/LiveDocsCore/LocalCopy.swift`：`LocalCopy`、協定 `LocalCopyLocating`、`LocalCopyLocator` 讀 Claude 目錄的 `known_marketplaces.json`、marketplace clone 的 `.claude-plugin/marketplace.json`、`installed_plugins.json`，依身分找已安裝的 plugin，版號取安裝紀錄，安裝目錄須存在且 realpath 在 `<Claude 目錄>/plugins/cache/` 內，紀錄壞掉時回空；驗證：1.1、1.2、1.4、1.5 通過（Requirement: Installed plugins are found by repository identity from local records；Decision: 定位器在 LiveDocsCore，git 資訊由 MCP 層注入）
+- [x] 2.2 [after: 1.3, 1.6, 2.1] 同檔加 clone 查找：讀 clone-roots 檔（XDG 路徑、`~/` 展開、註解與相對路徑略過），只看列出的資料夾本身與下一層，比對 `.git/config` 的 origin，`GitInfoReading` 注入 HEAD 與落後 upstream 的 commit 數；沒有 plugin 時才找 clone；驗證：1.3、1.4、1.6 通過（Requirement: Clones are found only under roots the user listed；Requirement: A local-copy source states which copy it is and the remote as of the last sync；Decision: clone 根目錄放在 XDG 設定檔，不用環境變數）
+- [x] 2.3 [after: 1.7, 1.8, 1.9, 1.10, 2.2] 同檔加 `LocalCopyReader`：解析 `local+plugin://` 與 `local+clone://` 位址、重新定位副本、realpath 邊界、10,000,000 bytes 上限、UTF-8、`TextSanitize.forModel` 與 `truncateUTF8`、資料夾清單（排序、`/`、不含 `.` 開頭、最多 500）、找不到副本時的錯誤；驗證：1.7 到 1.10 通過（Requirement: fetch_docs reads a local copy only inside its root）
 
 ## 3. resolve_source 與 fetch_docs 的測試（先寫、先看到失敗）
 
