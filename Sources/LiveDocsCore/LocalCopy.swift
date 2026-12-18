@@ -134,12 +134,16 @@ public struct LocalCopyLocator: LocalCopyLocating {
     public let cloneRootsFile: String
     public let home: String
     public let git: GitInfoReading
+    /// More entries than this in a clone's `.git` and git is not run for it.
+    public let gitEntryLimit: Int
 
-    public init(claudeDir: String, cloneRootsFile: String, home: String, git: GitInfoReading) {
+    public init(claudeDir: String, cloneRootsFile: String, home: String, git: GitInfoReading,
+                gitEntryLimit: Int = 100_000) {
         self.claudeDir = claudeDir
         self.cloneRootsFile = cloneRootsFile
         self.home = home
         self.git = git
+        self.gitEntryLimit = gitEntryLimit
     }
 
     /// The locator for this machine: `$CLAUDE_CONFIG_DIR` (else `~/.claude`) and
@@ -183,7 +187,7 @@ public struct LocalCopyLocator: LocalCopyLocating {
                 && !FileManager.default.fileExists(atPath: root + "/.git/commondir")
                 && !GitConfig.hasWorktreeConfig(config)
                 && !FileManager.default.fileExists(atPath: root + "/.git/config.worktree")
-                && !LocalPath.hasLinkOrTooMany(root + "/.git", limit: 100_000)
+                && !LocalPath.hasLinkOrTooMany(root + "/.git", limit: gitEntryLimit)
             let behind = ownData ? git.commitsBehindUpstream(of: root) : nil
             return LocalCopy(kind: .clone, copy: dir, root: root, version: ownData ? git.head(of: root) : nil,
                              remoteVersion: nil, remoteNewer: behind.map { $0 > 0 }, asOf: "last fetch",
@@ -358,8 +362,12 @@ enum LocalPath {
     /// Whether the tree under `dir` holds a symbolic link, or more than `limit` entries
     /// (when it cannot be told, the answer is true). Links inside are not followed.
     static func hasLinkOrTooMany(_ dir: String, limit: Int) -> Bool {
+        final class Flag: @unchecked Sendable { var failed = false }
+        let unreadable = Flag()
         guard let walk = FileManager.default.enumerator(at: URL(fileURLWithPath: dir),
-                                                        includingPropertiesForKeys: [.isSymbolicLinkKey]) else { return true }
+                                                        includingPropertiesForKeys: [.isSymbolicLinkKey],
+                                                        errorHandler: { _, _ in unreadable.failed = true; return false })
+        else { return true }
         var count = 0
         for case let url as URL in walk {
             count += 1
@@ -367,7 +375,7 @@ enum LocalPath {
             guard let values = try? url.resourceValues(forKeys: [.isSymbolicLinkKey]) else { return true }
             if values.isSymbolicLink == true { return true }
         }
-        return false
+        return unreadable.failed   // a part that could not be read cannot be told free of links
     }
 
     static func isDirectory(_ path: String) -> Bool {

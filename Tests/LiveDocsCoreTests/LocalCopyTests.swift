@@ -108,8 +108,9 @@ final class LocalCopyFixture {
 
     func cloneRoots(_ lines: [String]) throws { try write(cloneRootsFile, lines.joined(separator: "\n") + "\n") }
 
-    func locator(git: GitInfoReading = FakeGit()) -> LocalCopyLocator {
-        LocalCopyLocator(claudeDir: claudeDir, cloneRootsFile: cloneRootsFile, home: home, git: git)
+    func locator(git: GitInfoReading = FakeGit(), gitEntryLimit: Int = 100_000) -> LocalCopyLocator {
+        LocalCopyLocator(claudeDir: claudeDir, cloneRootsFile: cloneRootsFile, home: home, git: git,
+                         gitEntryLimit: gitEntryLimit)
     }
 }
 
@@ -380,6 +381,25 @@ final class LocalCopyTests: XCTestCase {
         }
     }
 
+    // spec-example: local-copy-source / data outside the clone
+    func testTooManyEntriesInGit() throws {
+        // the limit is 100,000 entries; the locator takes it as a parameter, so a small
+        // limit exercises the same rule without writing 100,000 files
+        try fx.write(fx.home + "/code/private-tools/.git/config",
+                     "[remote \"origin\"]\n\turl = https://github.com/example-org/private-tools\n")
+        for name in ["HEAD", "description", "packed-refs"] { try fx.write(fx.home + "/code/private-tools/.git/" + name, "x\n") }
+        try fx.cloneRoots(["~/code"])
+        let git = CountingGit()
+        let copy = fx.locator(git: git, gitEntryLimit: 3).copies(ofRepo: repo("example-org/private-tools")).first
+        XCTAssertEqual(copy?.kind, .clone)
+        XCTAssertNil(copy?.remoteNewer)
+        XCTAssertEqual(git.calls, 0)
+        // within the limit, git is asked
+        let within = CountingGit()
+        _ = fx.locator(git: within, gitEntryLimit: 100).copies(ofRepo: repo("example-org/private-tools"))
+        XCTAssertEqual(within.calls, 2)
+    }
+
     // spec-example: local-copy-source / clone order
     func testCloneOrder() throws {
         let target = repo("example-org/private-tools")
@@ -424,6 +444,7 @@ final class LocalCopyTests: XCTestCase {
             (origin + "[include]\n", nil),
             (origin + "[extensions]\n\tworktreeConfig = true\n", nil),
             (origin, "objects -> link"),
+            (origin, "config.worktree"),
         ]
         for (config, extra) in cases {
             let f = try LocalCopyFixture(); defer { f.remove() }

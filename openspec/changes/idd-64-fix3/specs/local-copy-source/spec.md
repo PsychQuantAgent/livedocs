@@ -162,6 +162,8 @@ A `localCopy` source SHALL report, beside the fields every source has, which cop
 | its `.git/config` has an empty `[include]` section | unknown | no |
 | its `.git/config` sets `worktreeConfig = true` in `[extensions]` | unknown | no |
 | `.git/objects` is a symbolic link to another object store | unknown | no |
+| `.git/config.worktree` exists, without `worktreeConfig` set | unknown | no |
+| `.git` holds more entries than the limit (100,000) | unknown | no |
 
 ##### Example: no other repository
 

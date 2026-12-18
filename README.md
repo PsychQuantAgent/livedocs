@@ -120,7 +120,7 @@ from the copy already on your machine, without publishing anything and without y
   `PATH`, `HOME`, `TMPDIR` and the locale, without your global or system git config and without
   fetching anything. git is not run at all for a clone whose data may come from elsewhere — a
   partial clone, a config with `include` or a worktree config, alternates, `commondir`, or any
-  symbolic link inside `.git` — so its version and remote state are unknown, as they are for an
+  symbolic link or more than 100,000 entries inside `.git` — so its version and remote state are unknown, as they are for an
   upstream that is not a branch of `origin`.
 - `fetch_docs` takes `local+plugin://<plugin>@<marketplace>/<path>` or
   `local+clone://<owner>/<name>/<path>`. The copy is located again on every call, without any
