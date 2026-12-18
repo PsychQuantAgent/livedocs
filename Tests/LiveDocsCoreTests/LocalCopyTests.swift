@@ -486,10 +486,11 @@ final class LocalCopyTests: XCTestCase {
             try f.cloneRoots(["~/code"])
             let git = CountingGit()
             let copy = f.locator(git: git).copies(ofRepo: repo("example-org/private-tools")).first
-            XCTAssertEqual(copy?.kind, .clone, config)
-            XCTAssertNil(copy?.version, config)
-            XCTAssertNil(copy?.remoteNewer, config)
-            XCTAssertEqual(git.calls, 0, config)
+            let label = config + " / " + (extra ?? "-")
+            XCTAssertEqual(copy?.kind, .clone, label)
+            XCTAssertNil(copy?.version, label)
+            XCTAssertNil(copy?.remoteNewer, label)
+            XCTAssertEqual(git.calls, 0, label)
         }
     }
 
