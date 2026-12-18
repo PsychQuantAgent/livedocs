@@ -179,6 +179,12 @@ final class LocalCopyTests: XCTestCase {
         try FileManager.default.removeItem(atPath: clone)
         try fx.clone(at: clone, origin: "https://gitlab.com/example-org/private-tools.git")
         XCTAssertNil(fx.locator().clone(ofRepo: target))
+
+        // the home directory itself is a clone: never used
+        try FileManager.default.removeItem(atPath: clone)
+        try fx.clone(at: fx.home, origin: "https://github.com/example-org/private-tools.git")
+        try fx.cloneRoots(["~"])
+        XCTAssertNil(fx.locator().clone(ofRepo: target))
     }
 
     // spec-example: local-copy-source / plugin before clone
@@ -266,6 +272,15 @@ final class LocalCopyTests: XCTestCase {
         }
         XCTAssertEqual(try read("references/link-in"), "guide text\n")
         XCTAssertThrowsError(try read("/etc/hosts"))
+
+        // hidden components: requested, and reached through a link inside the root
+        try fx.write(root + "/.git/config", "[remote \"origin\"]\n\turl = https://user:token@github.com/o/r\n")
+        try fx.write(root + "/references/.env", "TOKEN=x\n")
+        try FileManager.default.createSymbolicLink(atPath: root + "/references/link-git",
+                                                   withDestinationPath: root + "/.git/config")
+        for hidden in [".git/config", "references/.env", "references/link-git"] {
+            XCTAssertThrowsError(try read(hidden), hidden)
+        }
 
         // larger than 10,000,000 bytes: a sparse file, nothing is written
         FileManager.default.createFile(atPath: root + "/big.bin", contents: nil)

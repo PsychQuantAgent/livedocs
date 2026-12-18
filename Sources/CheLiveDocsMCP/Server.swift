@@ -9,6 +9,7 @@ final class CheLiveDocsMCPServer {
     private let server: Server
     private let transport: StdioTransport
     private let engine: DiscoveryEngine
+    private let localCopies: LocalCopyLocating
     private let tools: [Tool]
 
     /// Disk-persisted ETag cache (#58): the revalidation half of the warm win
@@ -22,10 +23,15 @@ final class CheLiveDocsMCPServer {
         return ETagCacheStore(persistURL: file)
     }
 
-    init(engine: DiscoveryEngine = DiscoveryEngine(
-        http: ETagCachingHTTPClient(inner: URLSessionHTTPClient(),
-                                    store: CheLiveDocsMCPServer.defaultCacheStore()))) {
-        self.engine = engine
+    /// `localCopies` locates installed plugins and listed clones (#64); the default is
+    /// this machine's records, read-only.
+    init(engine: DiscoveryEngine? = nil,
+         localCopies: LocalCopyLocating = LocalCopyLocator.standard(git: ProcessGitInfo())) {
+        self.engine = engine ?? DiscoveryEngine(
+            http: ETagCachingHTTPClient(inner: URLSessionHTTPClient(),
+                                        store: CheLiveDocsMCPServer.defaultCacheStore()),
+            localCopies: localCopies)
+        self.localCopies = localCopies
         self.tools = Self.defineTools()
         self.server = Server(
             name: "che-livedocs-mcp",
@@ -139,7 +145,8 @@ final class CheLiveDocsMCPServer {
                 library: args["library"]?.stringValue,
                 ecosystem: args["ecosystem"]?.stringValue.flatMap(Ecosystem.init(rawValue:)),
                 docsURL: args["docs_url"]?.stringValue,
-                version: args["version"]?.stringValue
+                version: args["version"]?.stringValue,
+                repo: try args["repo"]?.stringValue.map(Self.parseRepo)
             )
             // Composite one-call path (#59): resolve + fetch the top result together,
             // saving the agent a whole round-trip. Content goes through the SAME
@@ -163,6 +170,11 @@ final class CheLiveDocsMCPServer {
             guard let url = args["url"]?.stringValue else { throw ToolError.missing("url") }
             // Clamp: a negative max_bytes would trap `prefix(_:)` and kill the server.
             let cap = max(0, args["max_bytes"]?.intValue ?? 200_000)
+            // A local copy (#64): located again and read only inside its root; the
+            // HTTP path and its SSRF guard are untouched.
+            if LocalCopyReader.isLocalAddress(url) {
+                return try LocalCopyReader.read(address: url, locator: localCopies, maxBytes: cap)
+            }
             let raw = try await engine.fetchRaw(url: url)
             // Strip control/ANSI/bidi from untrusted fetched content, then truncate
             // on a UTF-8 byte boundary (the cap is in bytes, not Characters).
@@ -216,6 +228,13 @@ final class CheLiveDocsMCPServer {
     /// Resolve the directory to introspect a runtime for. An explicit `path` must
     /// exist and be a directory (else a clear error, rather than silently reading
     /// the wrong place); with no path we fall back to the server's cwd.
+    /// Parse the `repo` argument of resolve_source: `owner/name`, or an error naming
+    /// that form.
+    static func parseRepo(_ text: String) throws -> RepoID {
+        guard let repo = RepoID(parsing: text) else { throw ToolError.invalidRepo(text) }
+        return repo
+    }
+
     private func runtimeCwd(_ path: String?) throws -> String {
         guard let path, !path.isEmpty else { return FileManager.default.currentDirectoryPath }
         var isDir: ObjCBool = false
@@ -228,19 +247,30 @@ final class CheLiveDocsMCPServer {
     // MARK: - JSON encoding (hand-rolled to keep LiveDocsCore free of an encoding policy)
 
     private func sourcesArray(_ sources: [DiscoverySource]) -> [[String: Any]] {
-        sources.map {
-            [
-                "kind": $0.kind.rawValue,
-                "url": $0.url,
-                "fidelity": fidelityName($0.fidelity),
-                "freshness": freshnessName($0.freshness),
-                "version": $0.version as Any,
-                "title": $0.title as Any
+        sources.map { s in
+            var entry: [String: Any] = [
+                "kind": s.kind.rawValue,
+                "url": s.url,
+                "fidelity": fidelityName(s.fidelity),
+                "freshness": freshnessName(s.freshness),
+                "version": s.version as Any,
+                "title": s.title as Any
             ]
+            if let local = s.local {
+                entry["local"] = [
+                    "copy": local.copy,
+                    "version": local.version.map { $0 as Any } ?? NSNull(),
+                    "remote_version": local.remoteVersion.map { $0 as Any } ?? NSNull(),
+                    "remote_newer": local.remoteNewer.map { $0 as Any } ?? NSNull(),
+                    "as_of": local.asOf,
+                ] as [String: Any]
+            }
+            return entry
         }
     }
 
-    private func encodeSources(_ sources: [DiscoverySource]) -> String {
+    /// Internal (not private) so the `local` object can be tested without a transport.
+    func encodeSources(_ sources: [DiscoverySource]) -> String {
         jsonString(["sources": sourcesArray(sources)])
     }
 
@@ -414,12 +444,14 @@ enum ToolError: Error, LocalizedError {
     case missing(String)
     case unknownTool(String)
     case invalidPath(String)
+    case invalidRepo(String)
 
     var errorDescription: String? {
         switch self {
         case .missing(let p): return "Required parameter '\(p)' is missing"
         case .unknownTool(let n): return "Unknown tool '\(n)'"
         case .invalidPath(let p): return "path '\(p)' does not exist or is not a directory"
+        case .invalidRepo(let r): return "repo '\(r)' is not of the form owner/name (letters, digits, '.', '_', '-')"
         }
     }
 }

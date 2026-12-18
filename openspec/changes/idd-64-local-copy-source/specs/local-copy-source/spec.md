@@ -88,7 +88,7 @@ The system SHALL find installed plugins of a repository only from records alread
 
 ### Requirement: Clones are found only under roots the user listed
 
-When no installed plugin of the repository is found, the system SHALL look for git clones of it only under the directories listed in the clone-roots file: `$XDG_CONFIG_HOME/livedocs/clone-roots`, or `~/.config/livedocs/clone-roots` when `XDG_CONFIG_HOME` is not set. The file SHALL hold one directory per line; empty lines and lines starting with `#` SHALL be ignored; a leading `~/` SHALL be expanded to the home directory; a line that is not an absolute path after expansion SHALL be ignored. A listed directory SHALL count as a clone when it contains a `.git` directory, and otherwise its direct subdirectories that contain a `.git` directory SHALL count; no deeper directory SHALL be searched. A clone SHALL match when the `url` of its `origin` remote in `.git/config` names `github.com/<owner>/<name>` (https, `git@github.com:` or `ssh://` form, with or without `.git`), compared case-insensitively. When the clone-roots file does not exist, the system SHALL NOT look for clones anywhere. When several clones match, the first SHALL be taken in file order, then in name order of the subdirectories.
+When no installed plugin of the repository is found, the system SHALL look for git clones of it only under the directories listed in the clone-roots file: `$XDG_CONFIG_HOME/livedocs/clone-roots`, or `~/.config/livedocs/clone-roots` when `XDG_CONFIG_HOME` is not set. The file SHALL hold one directory per line; empty lines and lines starting with `#` SHALL be ignored; a leading `~/` SHALL be expanded to the home directory; a line that is not an absolute path after expansion SHALL be ignored. A listed directory SHALL count as a clone when it contains a `.git` directory, and otherwise its direct subdirectories that contain a `.git` directory SHALL count; no deeper directory SHALL be searched. A clone SHALL match when the `url` of its `origin` remote in `.git/config` names `github.com/<owner>/<name>` (https, `git@github.com:` or `ssh://` form, with or without `.git`), compared case-insensitively. When the clone-roots file does not exist, the system SHALL NOT look for clones anywhere. A clone whose real path is the home directory or contains it SHALL NOT be used, so that listing the home directory never makes the whole home readable. When several clones match, the first SHALL be taken in file order, then in name order of the subdirectories.
 
 #### Scenario: Without a clone-roots file no clone is found
 
@@ -107,6 +107,7 @@ When no installed plugin of the repository is found, the system SHALL look for g
 | `# ~/code` | a clone under `<home>/code` | none |
 | `~/code` | the clone's origin is `git@github.com:Example-Org/private-tools.git` | `<home>/code/private-tools` |
 | `~/code` | the clone's origin is `https://gitlab.com/example-org/private-tools.git` | none |
+| `~` | the home directory itself is a clone of `example-org/private-tools` | none |
 
 #### Scenario: An installed plugin is preferred to a clone
 
@@ -148,7 +149,7 @@ A `localCopy` source SHALL report, beside the fields every source has, which cop
 
 ### Requirement: fetch_docs reads a local copy only inside its root
 
-`fetch_docs` SHALL accept the addresses `local+plugin://<plugin>@<marketplace>/<relative path>` and `local+clone://<owner>/<name>/<relative path>`. For each request it SHALL locate the copy again (the installed plugin named, or the clone of the repository named under the clone-roots) and SHALL NOT read any path that was not reached through that copy's root. The real path of the target SHALL be the root or lie inside the root; a path that leaves the root, directly or through a symbolic link, SHALL be refused. A file larger than 10,000,000 bytes SHALL be refused. A file that is not valid UTF-8 SHALL be refused. A readable file's content SHALL pass through the same sanitization and byte truncation as fetched web content. When the target is a directory, the result SHALL be the names of its entries one level deep, sorted, with a trailing `/` on directories, without names starting with `.`, and at most 500 names. An address for a copy that cannot be found SHALL be refused with an error naming the address. Addresses with any other scheme SHALL keep the existing behavior.
+`fetch_docs` SHALL accept the addresses `local+plugin://<plugin>@<marketplace>/<relative path>` and `local+clone://<owner>/<name>/<relative path>`. For each request it SHALL locate the copy again (the installed plugin named, or the clone of the repository named under the clone-roots) and SHALL NOT read any path that was not reached through that copy's root. The real path of the target SHALL be the root or lie inside the root; a path that leaves the root, directly or through a symbolic link, SHALL be refused. A path any of whose components starts with `.` — in the request, or in the real path of the target relative to the root — SHALL be refused, so that `.git` (whose configuration can hold credentials in a remote URL), `.env` and similar files are never read. A file larger than 10,000,000 bytes SHALL be refused. A file that is not valid UTF-8 SHALL be refused. A readable file's content SHALL pass through the same sanitization and byte truncation as fetched web content. When the target is a directory, the result SHALL be the names of its entries one level deep, sorted, with a trailing `/` on directories, without names starting with `.`, and at most 500 names. An address for a copy that cannot be found SHALL be refused with an error naming the address. Addresses with any other scheme SHALL keep the existing behavior.
 
 #### Scenario: Paths that leave the copy are refused
 
@@ -166,6 +167,9 @@ A `localCopy` source SHALL report, beside the fields every source has, which cop
 | `references/link-out` (symbolic link to a file outside the root) | refused |
 | `references/link-in` (symbolic link to a file inside the root) | content of the linked file |
 | `/etc/hosts` | refused |
+| `.git/config` | refused |
+| `references/.env` | refused |
+| `references/link-git` (symbolic link inside the root to `.git/config`) | refused |
 | `big.bin` (larger than 10,000,000 bytes) | refused |
 | `image.png` (not UTF-8) | refused |
 

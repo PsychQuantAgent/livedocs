@@ -159,6 +159,9 @@ public struct LocalCopyLocator: LocalCopyLocating {
         for dir in cloneCandidates() {
             guard let origin = originURL(of: dir), let found = RepoID.fromGitHubURL(origin),
                   found.sameRepo(as: repo), let root = LocalPath.real(dir) else { continue }
+            // A clone that is the home directory or contains it is never used: listing
+            // `~` must not make the whole home readable.
+            if let realHome = LocalPath.real(home), LocalPath.isInside(realHome, root: root) { continue }
             let behind = git.commitsBehindUpstream(of: dir)
             return LocalCopy(kind: .clone, copy: dir, root: root, version: git.head(of: dir),
                              remoteVersion: nil, remoteNewer: behind.map { $0 > 0 }, asOf: "last fetch",
@@ -336,6 +339,7 @@ public enum LocalCopyError: Error, Equatable, LocalizedError {
     case notFound(String)
     case tooLarge(String)
     case notUTF8(String)
+    case hiddenPath(String)
 
     public var errorDescription: String? {
         switch self {
@@ -345,6 +349,7 @@ public enum LocalCopyError: Error, Equatable, LocalizedError {
         case .notFound(let a): return "No such file in the local copy: \(a)"
         case .tooLarge(let a): return "File exceeds the \(LocalCopyReader.maxFileBytes)-byte limit: \(a)"
         case .notUTF8(let a): return "Not a UTF-8 text file: \(a)"
+        case .hiddenPath(let a): return "Refusing to read a hidden path (a component starting with '.'): \(a)"
         }
     }
 }
@@ -366,6 +371,9 @@ public enum LocalCopyReader {
     public static func read(address: String, locator: LocalCopyLocating, maxBytes: Int) throws -> String {
         let (copy, path) = try locate(address: address, locator: locator)
         if path.hasPrefix("/") { throw LocalCopyError.outsideRoot(address) }
+        // Hidden components (`.git`, `.env`, …) are never read: a clone's `.git/config`
+        // can hold credentials in a remote URL.
+        if hasHiddenComponent(path) { throw LocalCopyError.hiddenPath(address) }
         let joined = path.isEmpty ? copy.root : copy.root + "/" + path
         guard let target = LocalPath.real(joined) else {
             // A path that does not resolve may still name something outside (a dangling
@@ -375,6 +383,7 @@ public enum LocalCopyReader {
                 ? LocalCopyError.notFound(address) : LocalCopyError.outsideRoot(address)
         }
         guard LocalPath.isInside(target, root: copy.root) else { throw LocalCopyError.outsideRoot(address) }
+        if hasHiddenComponent(String(target.dropFirst(copy.root.count))) { throw LocalCopyError.hiddenPath(address) }
 
         if LocalPath.isDirectory(target) {
             let names = ((try? FileManager.default.contentsOfDirectory(atPath: target)) ?? [])
@@ -392,6 +401,11 @@ public enum LocalCopyReader {
         if data.count > maxFileBytes { throw LocalCopyError.tooLarge(address) }
         guard let text = String(data: data, encoding: .utf8) else { throw LocalCopyError.notUTF8(address) }
         return TextSanitize.truncateUTF8(TextSanitize.forModel(text), maxBytes: maxBytes)
+    }
+
+    /// Whether any `/`-separated component starts with `.` (`.` and `..` included).
+    static func hasHiddenComponent(_ path: String) -> Bool {
+        path.split(separator: "/").contains { $0.hasPrefix(".") }
     }
 
     /// The copy an address names and the path after its prefix.
@@ -419,5 +433,21 @@ public enum LocalCopyReader {
             return (copy, parts.count == 3 ? parts[2] : "")
         }
         throw LocalCopyError.malformedAddress(address)
+    }
+}
+
+/// One line for a local-copy source's title: which copy, which version, and the remote
+/// as of the last sync.
+enum LocalCopySummary {
+    static func title(_ c: LocalCopy) -> String {
+        let what = c.kind == .plugin ? "Installed plugin \(c.copy)" : "Clone"
+        let version = c.version.map { " at \($0)" } ?? ""
+        let remote: String
+        switch c.remoteNewer {
+        case .some(true): remote = "the remote is newer as of the \(c.asOf)" + (c.remoteVersion.map { " (\($0))" } ?? "")
+        case .some(false): remote = "not behind the remote as of the \(c.asOf)"
+        case .none: remote = "remote state unknown"
+        }
+        return "Local copy — \(what)\(version); \(remote)"
     }
 }

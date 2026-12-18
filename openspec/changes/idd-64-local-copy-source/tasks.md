@@ -19,19 +19,23 @@
 
 ## 3. resolve_source 與 fetch_docs 的測試（先寫、先看到失敗）
 
-- [ ] 3.1 在 `Tests/LiveDocsCoreTests/LocalCopyEngineTests.swift` 加測試：假的 HTTP client 對 repo 頁面回 200 時只列 `repoReadme`、沒有 `localCopy`；標記 `spec-example: local-copy-source / public repository with an installed copy`；驗證：`swift test --filter LocalCopyEngineTests` 實作前失敗、實作後通過
-- [ ] 3.2 同檔加測試：回 404 且有已安裝的 plugin 時列出一個 `localCopy`，url 是 `local+plugin://docs-plugin@example-market/`；標記 `spec-example: local-copy-source / private repository with an installed copy`；驗證同 3.1
-- [ ] 3.3 同檔加測試：回 404 且沒有本機副本時沒有 `localCopy`；標記 `spec-example: local-copy-source / unreadable repository without a local copy`；驗證同 3.1
-- [ ] 3.4 同檔加測試：沒傳 `repo` 時記錄型的假定位器沒有被呼叫；標記 `spec-example: local-copy-source / no repo argument`；驗證同 3.1
-- [ ] 3.5 在 `Tests/CheLiveDocsMCPTests/LocalCopyToolTests.swift` 加測試：`repo` 的四個錯誤形式都回工具錯誤，訊息寫出 `owner/name`；並斷言 `localCopy` 來源的 JSON 帶 `local` 物件、其他來源不帶；標記 `spec-example: local-copy-source / malformed repo argument`；驗證：`swift test --filter LocalCopyToolTests` 實作前失敗、實作後通過
+- [x] 3.1 在 `Tests/LiveDocsCoreTests/LocalCopyEngineTests.swift` 加測試：假的 HTTP client 對 repo 頁面回 200 時只列 `repoReadme`、沒有 `localCopy`；標記 `spec-example: local-copy-source / public repository with an installed copy`；驗證：`swift test --filter LocalCopyEngineTests` 實作前失敗、實作後通過
+- [x] 3.2 同檔加測試：回 404 且有已安裝的 plugin 時列出一個 `localCopy`，url 是 `local+plugin://docs-plugin@example-market/`；標記 `spec-example: local-copy-source / private repository with an installed copy`；驗證同 3.1
+- [x] 3.3 同檔加測試：回 404 且沒有本機副本時沒有 `localCopy`；標記 `spec-example: local-copy-source / unreadable repository without a local copy`；驗證同 3.1
+- [x] 3.4 同檔加測試：沒傳 `repo` 時記錄型的假定位器沒有被呼叫；標記 `spec-example: local-copy-source / no repo argument`；驗證同 3.1
+- [x] 3.5 在 `Tests/CheLiveDocsMCPTests/LocalCopyToolTests.swift` 加測試：`repo` 的四個錯誤形式都回工具錯誤，訊息寫出 `owner/name`；並斷言 `localCopy` 來源的 JSON 帶 `local` 物件、其他來源不帶；標記 `spec-example: local-copy-source / malformed repo argument`；驗證：`swift test --filter LocalCopyToolTests` 實作前失敗、實作後通過
 
 ## 4. resolve_source 與 fetch_docs 的實作
 
-- [ ] 4.1 [after: 2.3, 3.1, 3.2, 3.3, 3.4] `DiscoveryRequest` 加 `repo`、`DiscoveryEngine.init(http:localCopies:)`、`SourceKind.localCopy`、`DiscoverySource.local`；`resolveSources` 給了 `repo` 時匿名 GET repo 頁面，2xx 列 `repoReadme`，否則列定位器找到的副本；沒傳 `repo` 時不碰定位器；驗證：3.1 到 3.4 通過，既有 `EngineTests` 不改斷言仍全過（Requirement: Local copies are listed only for a named repository that cannot be read remotely；Decision: repo 用新參數，不沿用 docs_url；Decision: 遠端讀不讀得到，看 github.com 上的 repo 頁面）
-- [ ] 4.2 [after: 3.5, 4.1] `Server.swift`：`resolve_source` 收 `repo` 並驗證形式、`fetch_docs` 遇到 `local+plugin://`、`local+clone://` 走 `LocalCopyReader`、`localCopy` 來源的 JSON 帶 `local` 物件、兩個工具的描述寫明新參數與位址、MCP 層以 `ProcessRunner` 實作 `GitInfoReading`（只跑 `git rev-parse HEAD` 與 `git rev-list --count HEAD..@{upstream}`）；驗證：3.5 通過，`swift test` 全過
+- [x] 4.1 [after: 2.3, 3.1, 3.2, 3.3, 3.4] `DiscoveryRequest` 加 `repo`、`DiscoveryEngine.init(http:localCopies:)`、`SourceKind.localCopy`、`DiscoverySource.local`；`resolveSources` 給了 `repo` 時匿名 GET repo 頁面，2xx 列 `repoReadme`，否則列定位器找到的副本；沒傳 `repo` 時不碰定位器；驗證：3.1 到 3.4 通過，既有 `EngineTests` 不改斷言仍全過（Requirement: Local copies are listed only for a named repository that cannot be read remotely；Decision: repo 用新參數，不沿用 docs_url；Decision: 遠端讀不讀得到，看 github.com 上的 repo 頁面）
+- [x] 4.2 [after: 3.5, 4.1] `Server.swift`：`resolve_source` 收 `repo` 並驗證形式、`fetch_docs` 遇到 `local+plugin://`、`local+clone://` 走 `LocalCopyReader`、`localCopy` 來源的 JSON 帶 `local` 物件、兩個工具的描述寫明新參數與位址、MCP 層以 `ProcessRunner` 實作 `GitInfoReading`（只跑 `git rev-parse HEAD` 與 `git rev-list --count HEAD..@{upstream}`）；驗證：3.5 通過，`swift test` 全過
 
 ## 5. look-up skill 與文件
 
 - [ ] 5.1 [after: 4.2] `plugins/livedocs/skills/look-up/SKILL.md` 的 has-local 加「私有 repo 的文件」：傳 `repo` 給 `resolve_source`、用 `fetch_docs` 讀 `localCopy`、遠端較新時先問要不要更新且由 agent 在同意後執行、`remote_newer` 為 null 時照實說；驗證：內容審閱（對照規格的 look-up skill requirement，No executable check；Requirement: The look-up skill routes private repository documentation to local copies）
 - [ ] 5.2 [after: 4.2] `README.md` 寫明 `repo` 參數、兩種本機位址、clone-roots 設定檔的位置與格式、只讀本機與不用帳號；驗證：內容審閱，文中只用代稱、不含本機絕對路徑
 - [ ] 5.3 [after: 5.1, 5.2] 本機 CI：`swift test` 全過，新測試檔都帶 `spec-example:` 標記；驗證：`swift test` 的輸出與 `grep -r "spec-example: local-copy-source" Tests` 列出 15 個 Example
+
+## 6. 安全審查的追加（apply 途中）
+
+- [x] 6.1 [after: 2.3] 依背景安全審查補上兩條限制並寫進規格：`fetch_docs` 拒絕任何一段以 `.` 開頭的路徑（請求與解析後的實際路徑都檢查），clone 的 real path 等於或包含家目錄時不採用；在 1.3、1.7 的測試加對應的列（`spec-example: local-copy-source / clone lookup cases`、`spec-example: local-copy-source / path boundary cases`）；驗證：`swift test --filter LocalCopyTests` 實作前失敗、實作後通過（Requirement: fetch_docs reads a local copy only inside its root；Requirement: Clones are found only under roots the user listed）
