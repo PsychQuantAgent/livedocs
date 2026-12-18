@@ -293,9 +293,11 @@ public struct LocalCopyLocator: LocalCopyLocating {
         var out: [(path: String, real: String)] = []
         // a line ends at a line feed (a carriage return right before it is dropped); every
         // other character, U+2028 included, belongs to the line
-        for raw in text.components(separatedBy: "\n") {
+        let lines = text.components(separatedBy: "\n")
+        for (index, raw) in lines.enumerated() {
             // used as written: spaces and tabs can be part of a folder's name
-            var line = raw.hasSuffix("\r") ? String(raw.dropLast()) : raw
+            // only a CR right before a line feed is dropped (the last piece has no line feed)
+            var line = raw.hasSuffix("\r") && index < lines.count - 1 ? String(raw.dropLast()) : raw
             if line.allSatisfy({ $0 == " " || $0 == "\t" }) || line.hasPrefix("#") { continue }
             // a NUL would end the path early in every system call: such a line names nothing
             if LocalPath.hasNUL(line) { continue }
@@ -400,7 +402,7 @@ enum LocalPath {
     }
 
     static func json(_ path: String) -> Any? {
-        guard let data = FileManager.default.contents(atPath: path) else { return nil }
+        guard !hasNUL(path), let data = FileManager.default.contents(atPath: path) else { return nil }
         return try? JSONSerialization.jsonObject(with: data)
     }
 
@@ -538,7 +540,8 @@ public enum LocalCopyReader {
         case S_IFDIR:
             let all = try listing(of: fd, address: address)
             // a name holding a control character would read as two lines, or hide the notes below
-            let names = all.filter { !$0.unicodeScalars.contains { $0.value < 0x20 || $0.value == 0x7F } }
+            let names = all.filter { !$0.unicodeScalars.contains {
+                $0.value < 0x20 || $0.value == 0x7F || $0.value == 0x2028 || $0.value == 0x2029 } }
             let hidden = all.count - names.count
             var lines = Array(names.prefix(maxListing))
             if names.count > maxListing { lines.append("(\(names.count - maxListing) more entries not listed)") }

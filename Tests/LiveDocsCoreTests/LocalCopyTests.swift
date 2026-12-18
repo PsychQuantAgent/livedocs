@@ -337,6 +337,11 @@ final class LocalCopyTests: XCTestCase {
         try fx.clone(at: fx.home, origin: "https://github.com/example-org/private-tools.git")
         try fx.cloneRoots(["~"])
         XCTAssertNil(fx.locator().clone(ofRepo: target))
+        // written as an absolute path it is listed, and the home check refuses it
+        try fx.cloneRoots([fx.home])
+        XCTAssertNil(fx.locator().clone(ofRepo: target))
+        try fx.cloneRoots([fx.home + "/"])
+        XCTAssertNil(fx.locator().clone(ofRepo: target))
     }
 
     // spec-example: local-copy-source / clone lookup cases
@@ -412,6 +417,13 @@ final class LocalCopyTests: XCTestCase {
             // the cut-short path would be the clone itself
             try f.cloneRoots(["~/code/private-tools\u{0}/elsewhere"])
             XCTAssertNil(f.locator().clone(ofRepo: target))
+        }
+        // CRLF line endings: the CR before each line feed is dropped
+        do {
+            let f = try LocalCopyFixture(); defer { f.remove() }
+            try f.clone(at: f.home + "/code/private-tools", origin: "https://github.com/example-org/private-tools")
+            try f.write(f.cloneRootsFile, "# roots\r\n~/code\r\n")
+            XCTAssertEqual(f.locator().clone(ofRepo: target)?.copy, f.home + "/code/private-tools")
         }
         // `~` alone is not expanded, even when the home directory holds a clone directly
         do {
@@ -823,6 +835,9 @@ final class LocalCopyTests: XCTestCase {
         try fx.write(root + "/odd/a.md", "a")
         try fx.write(root + "/odd/b\nc.md", "b")
         XCTAssertEqual(try read("odd/"), "a.md\n(1 entry with a control character in its name not listed)")
+        // a line or paragraph separator reads as a line break too
+        try fx.write(root + "/odd/d\u{2028}e.md", "d")
+        XCTAssertEqual(try read("odd/"), "a.md\n(2 entries with a control character in their names not listed)")
     }
 
     // spec-example: local-copy-source / listing limit
