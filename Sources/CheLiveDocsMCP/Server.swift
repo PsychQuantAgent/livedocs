@@ -60,7 +60,7 @@ final class CheLiveDocsMCPServer {
         return [
             Tool(
                 name: "resolve_source",
-                description: "Discover the best PRIMARY documentation source(s) for a library, freshest+highest-fidelity first. Tries llms.txt → package registry → repo. Returns ranked JSON {kind,url,fidelity,freshness,version}. Pass fetch_top:true to ALSO get the top result's raw content in the same call (one round-trip instead of resolve→fetch_docs; on a fetch miss the ranked list still returns — descend it with fetch_docs). Empty result means no primary source found — fall back to context7/web and label it low-fidelity. Provide library (+ecosystem) and/or an explicit docs_url.",
+                description: "Discover the best PRIMARY documentation source(s) for a library, freshest+highest-fidelity first. Tries llms.txt → package registry → repo. Returns ranked JSON {kind,url,fidelity,freshness,version}. Pass fetch_top:true to ALSO get the top result's raw content in the same call (one round-trip instead of resolve→fetch_docs; on a fetch miss the ranked list still returns — descend it with fetch_docs). Empty result means no primary source found — fall back to context7/web and label it low-fidelity. Provide library (+ecosystem) and/or an explicit docs_url, or repo:\"owner/name\" for a GitHub repository: when its page cannot be read anonymously (e.g. a private plugin), the LOCAL copies of that exact repo are listed instead as kind=localCopy (installed Claude Code plugin first, else a git clone under the folders in $XDG_CONFIG_HOME/livedocs/clone-roots), each with a `local` object {copy, version, remote_version, remote_newer, as_of} giving the remote as of the last sync (remote_newer null = cannot tell). Read-only, no credentials.",
                 inputSchema: .object([
                     "type": .string("object"),
                     "properties": .object([
@@ -68,6 +68,7 @@ final class CheLiveDocsMCPServer {
                         "ecosystem": ecosystemEnum,
                         "version": versionProp,
                         "docs_url": .object(["type": .string("string"), "description": .string("Explicit docs host/URL to probe for llms.txt, e.g. https://hono.dev")]),
+                        "repo": .object(["type": .string("string"), "description": .string("A GitHub repository as owner/name. When its page cannot be read anonymously, its local copies are listed as localCopy sources (read them with fetch_docs).")]),
                         "fetch_top": .object(["type": .string("boolean"), "description": .string("Also fetch the top-ranked source's raw content in this same call (#59) — saves the second round-trip for docs/config questions. Sanitized + truncated like fetch_docs.")]),
                         "max_bytes": .object(["type": .string("integer"), "description": .string("With fetch_top: truncation cap for the fetched content (default 200000)")])
                     ])
@@ -75,11 +76,11 @@ final class CheLiveDocsMCPServer {
             ),
             Tool(
                 name: "fetch_docs",
-                description: "Fetch the RAW text of a source URL (a resolve_source result, an llms.txt, a raw README). This is the high-fidelity path: verbatim primary content, no lossy index in between. Use for config/API-signature questions where exactness matters.",
+                description: "Fetch the RAW text of a source URL (a resolve_source result, an llms.txt, a raw README). This is the high-fidelity path: verbatim primary content, no lossy index in between. Use for config/API-signature questions where exactness matters. Also reads a file of a LOCAL copy listed by resolve_source: local+plugin://<plugin>@<marketplace>/<path> or local+clone://<owner>/<name>/<path> — only inside the copy (symbolic links resolved), never a component starting with '.', at most 10,000,000 bytes of UTF-8; a folder path returns its entry names.",
                 inputSchema: .object([
                     "type": .string("object"),
                     "properties": .object([
-                        "url": .object(["type": .string("string"), "description": .string("The source URL to fetch verbatim")]),
+                        "url": .object(["type": .string("string"), "description": .string("The source URL to fetch verbatim, or a local+plugin:// / local+clone:// address from resolve_source")]),
                         "max_bytes": .object(["type": .string("integer"), "description": .string("Optional truncation cap (default 200000)")])
                     ]),
                     "required": .array([.string("url")])

@@ -16,6 +16,14 @@ final class LocalCopyToolTests: XCTestCase {
                        RepoID(parsing: "example-org/private-tools"))
     }
 
+    /// A caller only sees the parameters the schema lists: resolve_source must offer `repo`.
+    func testResolveSourceSchemaOffersRepo() throws {
+        let tool = try XCTUnwrap(CheLiveDocsMCPServer.defineTools().first { $0.name == "resolve_source" })
+        guard case .object(let schema) = tool.inputSchema,
+              case .object(let properties)? = schema["properties"] else { return XCTFail("no properties") }
+        XCTAssertNotNil(properties["repo"])
+    }
+
     /// The `local` object rides only on a localCopy source; other sources are unchanged.
     func testLocalObjectOnlyOnLocalCopySources() throws {
         let copy = LocalCopy(kind: .plugin, copy: "docs-plugin@example-market", root: "/nonexistent/root",

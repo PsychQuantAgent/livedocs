@@ -21,7 +21,9 @@ for what's being asked?**
   **Decision flow** and answer from web-latest. **No version reconciliation, no upgrade
   prompt** — you don't "install" web docs, and you make **no** `introspect`/installed call.
 - **has-local** — the answer depends on an installed artifact: an installed package's
-  API/behavior, an installed CLI's flags, or the **effective language runtime** version. → go to
+  API/behavior, an installed CLI's flags, the **effective language runtime** version, or the
+  **documentation of a GitHub repository the web cannot read** (a private plugin's references —
+  its copy is already on this machine). → go to
   **Version reconciliation**: **detect** (eager, cached, silent) anchors the answer to the local
   version; **offer** an upgrade only when it's relevant. A bare conceptual query with no
   consuming project falls through to web-latest.
@@ -57,6 +59,15 @@ upgrade prompt. A bare conceptual question with no consuming project → skip th
    returns **not resolved** rather than a guessed version. Anchor stdlib/syntax/API answers to
    the effective version — a project pinned to Python 3.11 gets 3.11 answers, not 3.13.
 
+4. **private repository docs** (e.g. "what do this private plugin's references say"):
+   `resolve_source{repo:"owner/name"}`. When the repository's page cannot be read anonymously
+   the response lists `localCopy` sources — installed plugins first, else a clone under the user's
+   `clone-roots` file. Read files with `fetch_docs{url:"local+plugin://<plugin>@<marketplace>/<path>"}`
+   (or `local+clone://owner/name/<path>`); the copy's root URL lists its entries. The `local`
+   object gives the copy, its version and the remote **as of the last sync** — `remote_newer` is
+   `true`, `false`, or `null` (cannot tell: say so, don't call the copy current). No network
+   access to the copy and no credentials are used.
+
 **Latest, then defer to local:**
 - `latest_version{library, ecosystem}` → web-latest (for a runtime, the language's latest release).
 - Compare — the local version is **always the answer**; web only gates the upgrade:
@@ -67,6 +78,11 @@ upgrade prompt. A bare conceptual question with no consuming project → skip th
     answer from the now-updated local.
   - **Invariant**: every branch ends "answer from local". Never present web-latest as the
     answer to a has-local query.
+  - For a **local copy** the "web-latest" signal is the `local` object's `remote_newer` (no web
+    request is made for it): `true` → ask the user whether to update the copy (a plugin:
+    `claude plugin update <plugin>@<marketplace>`; a clone: `git pull`), run it only if they
+    confirm, then answer from the updated copy; declined or `false` → answer from the copy as is;
+    `null` → answer from the copy and say the remote state is unknown.
 
 **Install is a confirmed mutation** — never install or upgrade without **explicit user
 confirmation**; if not given, nothing changes. The MCP stays **read-only** (it introspects,
@@ -92,6 +108,7 @@ never installs).
    | how to use / configure / general docs | `resolve_source{..., fetch_top:true}` — ranked list + the top result's raw content in ONE call. On a `top_content` miss (note in the response), descend the list with `fetch_docs` |
    | exact API surface — endpoints, request/response shape | `introspect` (kind=openapi or graphql) |
    | a CLI's flags / subcommands / installed version | `introspect` (kind=cli, target = bare command) |
+   | the docs of a GitHub repository the web cannot read (a private plugin's references) | `resolve_source{repo:"owner/name"}`, then `fetch_docs` on the `localCopy` url (see **Version reconciliation**, local source 4) |
 
 3. **One call, not two**: `resolve_source{fetch_top:true}` returns the ranked
    sources `{kind,url,fidelity,freshness,version}` AND the top result's verbatim

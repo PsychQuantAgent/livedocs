@@ -59,12 +59,17 @@ source LiveDocs can read verbatim.
    and 7 more: the exact latest version plus changelog / repo / docs URLs, deterministically, no
    scraping. Version pinning supported.
 3. Repo. GitHub README / CHANGELOG / releases (raw).
-4. Introspection (`introspect`). Read directly from the machine or installed artifact: an
+4. Local copy, for a repository the web cannot read (a private plugin's docs). Given
+   `repo: "owner/name"`, `resolve_source` requests the GitHub page anonymously; when it is not
+   readable it lists the local copies of that exact repository instead — an installed Claude Code
+   plugin first, else a git clone under the folders you listed (see below). Read-only, no network
+   access to the copy, no credentials.
+5. Introspection (`introspect`). Read directly from the machine or installed artifact: an
    OpenAPI / GraphQL schema, an installed CLI's `--help`, or an installed R package's version
    (`kind:"r-pkg"`, read-only). This is the local half of a version check. For a target that has
    both a web-latest and an installed version, the `look-up` skill reconciles them and answers
    from the installed version; the web-latest only gates the upgrade.
-5. Fallback. context7 / web, always labeled low-fidelity.
+6. Fallback. context7 / web, always labeled low-fidelity.
 
 Results are ranked fidelity-first, then freshness. An ETag cache revalidates unchanged sources
 cheaply without ever serving stale content; it's bounded (LRU + byte budget) so a long session
@@ -80,10 +85,35 @@ defeating gzip bombs), and returned text is stripped of control / ANSI / bidi ch
 
 | Tool | Purpose |
 |------|---------|
-| `resolve_source` | Ranked primary sources for a library (`library`+`ecosystem` and/or `docs_url`). `fetch_top:true` also returns the top result's raw content in the same call (one round-trip instead of resolve→fetch). |
-| `fetch_docs` | Raw verbatim text of a source URL. |
+| `resolve_source` | Ranked primary sources for a library (`library`+`ecosystem` and/or `docs_url`), or for a GitHub repository (`repo:"owner/name"`; a repository the web cannot read is answered with its local copies). `fetch_top:true` also returns the top result's raw content in the same call (one round-trip instead of resolve→fetch). |
+| `fetch_docs` | Raw verbatim text of a source URL, or of a file in a local copy (`local+plugin://…`, `local+clone://…`; a folder returns its entry names). |
 | `latest_version` | Latest released version + changelog/repo, from the registry (9 ecosystems; version pinning on npm/pypi/crates/go/rubygems with a `pin_honored` signal). |
 | `introspect` | OpenAPI / GraphQL schema, an installed CLI's `--help`, an installed R package's version (`kind:"r-pkg"`), or the effective language-runtime version of the current project (`kind:"runtime"`, Python/Node/Go/Rust/Java/.NET/Swift/R; `javascript` aliases to node). Read-only. |
+
+## Private repositories (local copies)
+
+A plugin whose repository is private ships documentation the web cannot serve. livedocs reads it
+from the copy already on your machine, without publishing anything and without your credentials:
+
+- `resolve_source{repo:"owner/name"}` lists each local copy as a `localCopy` source. Its `local`
+  object says which copy (`<plugin>@<marketplace>` or the clone folder), its version (installed
+  version or `HEAD`), and the remote as of the last sync: for a plugin, the version your local
+  marketplace listing gives (as of the last marketplace update); for a clone, whether the upstream
+  branch is ahead (as of the last fetch). `remote_newer: null` means it could not be told.
+- Installed plugins are found from Claude Code's own records (`$CLAUDE_CONFIG_DIR`, else
+  `~/.claude`). If those records cannot be read, there is simply no local copy.
+- Clones are looked for only in the folders listed in `$XDG_CONFIG_HOME/livedocs/clone-roots`
+  (else `~/.config/livedocs/clone-roots`): one folder per line, `#` starts a comment, `~/` is your
+  home. A listed folder counts if it is a clone, otherwise its direct subfolders that are clones;
+  nothing deeper is searched, and a clone that is your home folder (or contains it) is never used.
+  Without that file no clone is looked for.
+- `fetch_docs` takes `local+plugin://<plugin>@<marketplace>/<path>` or
+  `local+clone://<owner>/<name>/<path>`. The copy is located again on every call; the path must
+  stay inside the copy after symbolic links are resolved, no component may start with `.`
+  (`.git`, `.env`, …), and a file is at most 10,000,000 bytes and UTF-8. A folder returns its entry
+  names. Text is sanitized like fetched web content.
+- livedocs never updates a copy. When the remote is newer, the `look-up` skill asks you first and
+  runs the update only if you agree.
 
 ## Architecture
 

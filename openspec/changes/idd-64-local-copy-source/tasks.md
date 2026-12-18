@@ -32,9 +32,9 @@
 
 ## 5. look-up skill 與文件
 
-- [ ] 5.1 [after: 4.2] `plugins/livedocs/skills/look-up/SKILL.md` 的 has-local 加「私有 repo 的文件」：傳 `repo` 給 `resolve_source`、用 `fetch_docs` 讀 `localCopy`、遠端較新時先問要不要更新且由 agent 在同意後執行、`remote_newer` 為 null 時照實說；驗證：內容審閱（對照規格的 look-up skill requirement，No executable check；Requirement: The look-up skill routes private repository documentation to local copies）
-- [ ] 5.2 [after: 4.2] `README.md` 寫明 `repo` 參數、兩種本機位址、clone-roots 設定檔的位置與格式、只讀本機與不用帳號；驗證：內容審閱，文中只用代稱、不含本機絕對路徑
-- [ ] 5.3 [after: 5.1, 5.2] 本機 CI：`swift test` 全過，新測試檔都帶 `spec-example:` 標記；驗證：`swift test` 的輸出與 `grep -r "spec-example: local-copy-source" Tests` 列出 15 個 Example
+- [x] 5.1 [after: 4.2] `plugins/livedocs/skills/look-up/SKILL.md` 的 has-local 加「私有 repo 的文件」：傳 `repo` 給 `resolve_source`、用 `fetch_docs` 讀 `localCopy`、遠端較新時先問要不要更新且由 agent 在同意後執行、`remote_newer` 為 null 時照實說；驗證：內容審閱（對照規格的 look-up skill requirement，No executable check；Requirement: The look-up skill routes private repository documentation to local copies）
+- [x] 5.2 [after: 4.2] `README.md` 寫明 `repo` 參數、兩種本機位址、clone-roots 設定檔的位置與格式、只讀本機與不用帳號；驗證：內容審閱，文中只用代稱、不含本機絕對路徑
+- [x] 5.3 [after: 5.1, 5.2] 本機 CI：`swift test` 全過，新測試檔都帶 `spec-example:` 標記；驗證：`swift test` 的輸出與 `grep -r "spec-example: local-copy-source" Tests` 列出 15 個 Example
 
 ## 6. 安全審查的追加（apply 途中）
 
