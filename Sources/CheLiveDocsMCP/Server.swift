@@ -76,7 +76,7 @@ final class CheLiveDocsMCPServer {
             ),
             Tool(
                 name: "fetch_docs",
-                description: "Fetch the RAW text of a source URL (a resolve_source result, an llms.txt, a raw README). This is the high-fidelity path: verbatim primary content, no lossy index in between. Use for config/API-signature questions where exactness matters. Also reads a file of a LOCAL copy listed by resolve_source: local+plugin://<plugin>@<marketplace>/<path> or local+clone://<owner>/<name>/<path> — only inside the copy (symbolic links resolved), never a component starting with '.', at most 10,000,000 bytes of UTF-8; a folder path returns its entry names.",
+                description: "Fetch the RAW text of a source URL (a resolve_source result, an llms.txt, a raw README). This is the high-fidelity path: verbatim primary content, no lossy index in between. Use for config/API-signature questions where exactness matters. Also reads a file of a LOCAL copy listed by resolve_source: local+plugin://<plugin>@<marketplace>/<path> or local+clone://<owner>/<name>/<path> — only inside the copy (symbolic links resolved), never a component starting with '.', only regular files (at most 10,000,000 bytes of UTF-8) and folders; a folder path returns its entry names.",
                 inputSchema: .object([
                     "type": .string("object"),
                     "properties": .object([
@@ -139,7 +139,7 @@ final class CheLiveDocsMCPServer {
         }
     }
 
-    private func execute(name: String, args: [String: Value]) async throws -> String {
+    func execute(name: String, args: [String: Value]) async throws -> String {
         switch name {
         case "resolve_source":
             let req = DiscoveryRequest(
@@ -147,7 +147,7 @@ final class CheLiveDocsMCPServer {
                 ecosystem: args["ecosystem"]?.stringValue.flatMap(Ecosystem.init(rawValue:)),
                 docsURL: args["docs_url"]?.stringValue,
                 version: args["version"]?.stringValue,
-                repo: try args["repo"]?.stringValue.map(Self.parseRepo)
+                repo: try Self.repoArgument(args["repo"])
             )
             // Composite one-call path (#59): resolve + fetch the top result together,
             // saving the agent a whole round-trip. Content goes through the SAME
@@ -228,6 +228,16 @@ final class CheLiveDocsMCPServer {
 
     /// Parse the `repo` argument of resolve_source: `owner/name`, or an error naming
     /// that form.
+    /// The `repo` argument: absent or JSON null is no repo; a string must be `owner/name`;
+    /// any other value is the same error as a malformed string.
+    static func repoArgument(_ value: Value?) throws -> RepoID? {
+        switch value {
+        case nil, .null?: return nil
+        case .string(let text)?: return try parseRepo(text)
+        case let other?: throw ToolError.invalidRepo(String(describing: other))
+        }
+    }
+
     static func parseRepo(_ text: String) throws -> RepoID {
         guard let repo = RepoID(parsing: text) else { throw ToolError.invalidRepo(text) }
         return repo

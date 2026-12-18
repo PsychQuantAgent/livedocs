@@ -101,17 +101,28 @@ from the copy already on your machine, without publishing anything and without y
   marketplace listing gives (as of the last marketplace update); for a clone, whether the upstream
   branch is ahead (as of the last fetch). `remote_newer: null` means it could not be told.
 - Installed plugins are found from Claude Code's own records (`$CLAUDE_CONFIG_DIR`, else
-  `~/.claude`). If those records cannot be read, there is simply no local copy.
+  `~/.claude`). If those records cannot be read, there is simply no local copy. A plugin counts
+  only when its marketplace records name the repository it comes from (a source of `.` or `./…`
+  is the marketplace's own repository), and only when it has one install folder: several
+  installations in different folders are skipped, since which one applies depends on the project.
 - Clones are looked for only in the folders listed in `$XDG_CONFIG_HOME/livedocs/clone-roots`
   (else `~/.config/livedocs/clone-roots`): one folder per line, `#` starts a comment, `~/` is your
-  home. A listed folder counts if it is a clone, otherwise its direct subfolders that are clones;
-  nothing deeper is searched, and a clone that is your home folder (or contains it) is never used.
-  Without that file no clone is looked for.
+  home. A listed folder counts if it is a clone, otherwise its direct subfolders that are clones
+  (hidden ones included); nothing deeper is searched, a symbolic link in a listed folder never
+  leads to a clone elsewhere, `.git` must be a real folder, and a clone that is your home folder
+  (or contains it) is never used. `origin` is read as git reads its config, and only
+  `https://`, `ssh://` and `git@github.com:` URLs on `github.com` match. Without that file no
+  clone is looked for.
+- git is run on a clone only to read `HEAD` and how far `origin`'s tracking branch is ahead,
+  without your global or system git config and without fetching anything; a partial clone is
+  not touched by git at all, and an upstream that is not `origin/…` leaves `remote_newer: null`.
 - `fetch_docs` takes `local+plugin://<plugin>@<marketplace>/<path>` or
   `local+clone://<owner>/<name>/<path>`. The copy is located again on every call; the path must
   stay inside the copy after symbolic links are resolved, no component may start with `.`
-  (`.git`, `.env`, …), and a file is at most 10,000,000 bytes and UTF-8. A folder returns its entry
-  names. Text is sanitized like fetched web content.
+  (`.git`, `.env`, …), and the file that is opened is checked again after opening. Only regular
+  files (at most 10,000,000 bytes, UTF-8) and folders are read; a folder returns its entry names,
+  with `/` only on real subfolders (links are not followed). Text is sanitized like fetched web
+  content.
 - livedocs never updates a copy. When the remote is newer, the `look-up` skill asks you first and
   runs the update only if you agree.
 

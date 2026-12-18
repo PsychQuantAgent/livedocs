@@ -52,13 +52,16 @@ enum ProcessRunner {
 
     /// Run `executable arguments…`, capturing stdout/stderr, with a watchdog.
     /// `graceBeforeKill` is how long after the SIGTERM we wait before SIGKILL.
+    /// `environment` replaces the inherited environment when given.
     static func run(executable: String,
                     arguments: [String],
                     timeout: TimeInterval = 8,
-                    graceBeforeKill: TimeInterval = 2) -> Result {
+                    graceBeforeKill: TimeInterval = 2,
+                    environment: [String: String]? = nil) -> Result {
         let proc = Process()
         proc.executableURL = URL(fileURLWithPath: executable)
         proc.arguments = arguments
+        if let environment { proc.environment = environment }
         let outPipe = Pipe(), errPipe = Pipe()
         proc.standardOutput = outPipe
         proc.standardError = errPipe

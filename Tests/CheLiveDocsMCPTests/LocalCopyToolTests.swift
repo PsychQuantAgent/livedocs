@@ -1,8 +1,67 @@
 import XCTest
 @testable import CheLiveDocsMCP
 @testable import LiveDocsCore
+import MCP
+
+/// Every request is answered 404; no network.
+private struct NoHTTP: HTTPClient {
+    func get(_ url: String, headers: [String: String]) async throws -> LiveDocsCore.HTTPResponse {
+        LiveDocsCore.HTTPResponse(status: 404, contentType: "text/html", body: Data("nf".utf8))
+    }
+    func post(_ url: String, body: Data, headers: [String: String]) async throws -> LiveDocsCore.HTTPResponse {
+        LiveDocsCore.HTTPResponse(status: 404, contentType: "text/html", body: Data("nf".utf8))
+    }
+}
+
+/// A locator that finds nothing and counts every lookup.
+private final class CountingLocator: LocalCopyLocating, @unchecked Sendable {
+    private let lock = NSLock()
+    private var _lookups = 0
+    var lookups: Int { lock.lock(); defer { lock.unlock() }; return _lookups }
+    private func count() { lock.lock(); _lookups += 1; lock.unlock() }
+    func copies(ofRepo repo: RepoID) -> [LocalCopy] { count(); return [] }
+    func installedPlugin(name: String, marketplace: String) -> LocalCopy? { count(); return nil }
+    func clone(ofRepo repo: RepoID) -> LocalCopy? { count(); return nil }
+}
 
 final class LocalCopyToolTests: XCTestCase {
+
+    private func server(_ locator: CountingLocator) -> CheLiveDocsMCPServer {
+        CheLiveDocsMCPServer(engine: DiscoveryEngine(http: NoHTTP(), localCopies: locator), localCopies: locator)
+    }
+
+    // spec-example: local-copy-source / malformed repo argument
+    func testMalformedRepoArgumentThroughTheTool() async throws {
+        let locator = CountingLocator()
+        let tool = server(locator)
+        let bad: [Value] = [.string("example-org"), .string("example-org/private-tools/extra"),
+                            .string("../private-tools"), .string("example-org/private tools"),
+                            .int(5), .array([.string("example-org/private-tools")])]
+        for value in bad {
+            do {
+                _ = try await tool.execute(name: "resolve_source", args: ["repo": value])
+                XCTFail("accepted \(value)")
+            } catch {
+                let message = (error as? LocalizedError)?.errorDescription ?? ""
+                XCTAssertTrue(message.contains("owner/name"), "\(value): \(message)")
+            }
+        }
+        XCTAssertEqual(locator.lookups, 0)
+        // null is no repo: no error, no local lookup
+        _ = try await tool.execute(name: "resolve_source", args: ["library": .string("react"), "repo": .null])
+        XCTAssertEqual(locator.lookups, 0)
+    }
+
+    // spec-example: local-copy-source / unknown copy
+    func testUnknownCopyThroughTheTool() async {
+        let address = "local+plugin://missing-plugin@example-market/README.md"
+        do {
+            _ = try await server(CountingLocator()).execute(name: "fetch_docs", args: ["url": .string(address)])
+            XCTFail("an unknown copy was read")
+        } catch {
+            XCTAssertTrue(((error as? LocalizedError)?.errorDescription ?? "").contains(address))
+        }
+    }
 
     // spec-example: local-copy-source / malformed repo argument
     func testMalformedRepoArgument() {

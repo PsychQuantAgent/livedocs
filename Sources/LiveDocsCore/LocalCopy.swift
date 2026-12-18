@@ -26,14 +26,16 @@ public struct RepoID: Sendable, Equatable, CustomStringConvertible {
         self.init(owner: parts[0], name: parts[1])
     }
 
-    /// The repository a GitHub remote URL names, in https, `git@github.com:` or
-    /// `ssh://` form, with or without `.git`. Any other host is nil.
+    /// The repository a GitHub remote URL names: `https://` or `ssh://` (optional user
+    /// information and port) or `git@github.com:`, host `github.com`, with or without
+    /// `.git`. Any other scheme or host is nil.
     public static func fromGitHubURL(_ url: String) -> RepoID? {
         let s = url.trimmingCharacters(in: .whitespacesAndNewlines)
         var rest: Substring
         if s.lowercased().hasPrefix("git@github.com:") {
             rest = s.dropFirst("git@github.com:".count)
         } else if let scheme = s.range(of: "://") {
+            guard ["https", "ssh"].contains(s[..<scheme.lowerBound].lowercased()) else { return nil }
             var after = s[scheme.upperBound...]
             // drop userinfo (`git@`, `user:token@`) before the host
             if let slash = after.firstIndex(of: "/"), let at = after[..<slash].lastIndex(of: "@") {
@@ -42,7 +44,7 @@ public struct RepoID: Sendable, Equatable, CustomStringConvertible {
             guard let slash = after.firstIndex(of: "/") else { return nil }
             var host = after[..<slash].lowercased()
             if let colon = host.firstIndex(of: ":") { host = String(host[..<colon]) }
-            guard host == "github.com" || host == "www.github.com" else { return nil }
+            guard host == "github.com" else { return nil }
             rest = after[after.index(after: slash)...]
         } else {
             return nil
@@ -115,7 +117,8 @@ public protocol LocalCopyLocating: Sendable {
     /// Every installed plugin of the repository; when there is none, the first
     /// matching clone under the listed roots; otherwise empty.
     func copies(ofRepo repo: RepoID) -> [LocalCopy]
-    /// The installed plugin `<plugin>@<marketplace>`, whatever repository it is from.
+    /// The installed plugin `<plugin>@<marketplace>`, when `copies(ofRepo:)` would list it
+    /// for its source repository; a plugin whose source repository is unknown is nil.
     func installedPlugin(name: String, marketplace: String) -> LocalCopy?
     /// The first matching clone of the repository under the listed roots.
     func clone(ofRepo repo: RepoID) -> LocalCopy?
@@ -146,7 +149,7 @@ public struct LocalCopyLocator: LocalCopyLocating {
     }
 
     public func copies(ofRepo repo: RepoID) -> [LocalCopy] {
-        let plugins = installedPlugins().filter { $0.repo.map { $0.sameRepo(as: repo) } ?? false }.map(\.copy)
+        let plugins = installedPlugins().filter { $0.repo.sameRepo(as: repo) }.map(\.copy)
         if !plugins.isEmpty { return plugins }
         return clone(ofRepo: repo).map { [$0] } ?? []
     }
@@ -157,13 +160,18 @@ public struct LocalCopyLocator: LocalCopyLocating {
 
     public func clone(ofRepo repo: RepoID) -> LocalCopy? {
         for dir in cloneCandidates() {
-            guard let origin = originURL(of: dir), let found = RepoID.fromGitHubURL(origin),
-                  found.sameRepo(as: repo), let root = LocalPath.real(dir) else { continue }
+            guard let text = LocalPath.readRegularFile(dir + "/.git/config", maxBytes: 1_000_000),
+                  let config = GitConfig.parse(text), let origin = GitConfig.originURL(config),
+                  let found = RepoID.fromGitHubURL(origin), found.sameRepo(as: repo),
+                  let root = LocalPath.real(dir) else { continue }
             // A clone that is the home directory or contains it is never used: listing
             // `~` must not make the whole home readable.
             if let realHome = LocalPath.real(home), LocalPath.isInside(realHome, root: root) { continue }
-            let behind = git.commitsBehindUpstream(of: dir)
-            return LocalCopy(kind: .clone, copy: dir, root: root, version: git.head(of: dir),
+            // A partial clone may fetch missing objects from its remote on any git command:
+            // no git is run for it, and its version and remote state stay unknown.
+            let partial = GitConfig.isPartialClone(config)
+            let behind = partial ? nil : git.commitsBehindUpstream(of: dir)
+            return LocalCopy(kind: .clone, copy: dir, root: root, version: partial ? nil : git.head(of: dir),
                              remoteVersion: nil, remoteNewer: behind.map { $0 > 0 }, asOf: "last fetch",
                              address: "\(LocalCopyReader.cloneScheme)\(repo.owner)/\(repo.name)/")
         }
@@ -174,12 +182,13 @@ public struct LocalCopyLocator: LocalCopyLocating {
 
     private struct Installed {
         let key: String
-        let repo: RepoID?
+        let repo: RepoID
         let copy: LocalCopy
     }
 
-    /// Every installed plugin whose install directory exists inside the plugin cache,
-    /// in key order. Records that are missing or not in the expected shape yield nothing.
+    /// Every installed plugin whose source repository the marketplace records give and
+    /// whose one install directory exists inside the plugin cache, in key order. Records
+    /// that are missing or not in the expected shape yield nothing.
     private func installedPlugins() -> [Installed] {
         let pluginsDir = claudeDir + "/plugins"
         guard let installed = LocalPath.json(pluginsDir + "/installed_plugins.json") as? [String: Any],
@@ -192,16 +201,19 @@ public struct LocalCopyLocator: LocalCopyLocating {
             guard parts.count == 2, !parts[0].isEmpty, !parts[1].isEmpty,
                   let records = entries[key] as? [[String: Any]] else { continue }
             let (name, market) = (parts[0], parts[1])
-            guard let record = records.first(where: { r in
-                      guard let path = r["installPath"] as? String, let real = LocalPath.real(path) else { return false }
-                      // strictly inside: the cache directory itself is no plugin's install directory
-                      return real != cacheRoot && LocalPath.isInside(real, root: cacheRoot)
-                  }),
-                  let path = record["installPath"] as? String, let root = LocalPath.real(path),
-                  LocalPath.isDirectory(root) else { continue }
+            // Several installations in different directories: which one Claude Code uses
+            // depends on the project, which the records do not say in a published format.
+            let dirs = Set(records.enumerated().map { i, r in
+                (r["installPath"] as? String).flatMap(LocalPath.real) ?? "unresolved #\(i)"
+            })
+            guard dirs.count == 1, let root = dirs.first,
+                  // strictly inside: the cache directory itself is no plugin's install directory
+                  root != cacheRoot, LocalPath.isInside(root, root: cacheRoot), LocalPath.isDirectory(root),
+                  let record = records.first,
+                  let listing = marketplaceEntry(plugin: name, marketplace: market, known: known),
+                  let repo = listing.repo else { continue }
             let version = record["version"] as? String
-            let listing = marketplaceEntry(plugin: name, marketplace: market, known: known)
-            let remote = listing?.version
+            let remote = listing.version
             let newer: Bool? = {
                 guard let v = version, let r = remote, let order = DottedVersion.compare(r, v) else { return nil }
                 return order > 0
@@ -209,7 +221,7 @@ public struct LocalCopyLocator: LocalCopyLocating {
             let copy = LocalCopy(kind: .plugin, copy: key, root: root, version: version, remoteVersion: remote,
                                  remoteNewer: newer, asOf: "last marketplace update",
                                  address: "\(LocalCopyReader.pluginScheme)\(key)/")
-            out.append(Installed(key: key, repo: listing?.repo, copy: copy))
+            out.append(Installed(key: key, repo: repo, copy: copy))
         }
         return out
     }
@@ -226,7 +238,8 @@ public struct LocalCopyLocator: LocalCopyLocating {
         let marketRepo = repoOf(source: market["source"])
         let repo: RepoID?
         if let rel = entry["source"] as? String {
-            repo = rel.hasPrefix(".") ? marketRepo : nil
+            // only `.` and `./…` are paths inside the marketplace's repository
+            repo = (rel == "." || rel.hasPrefix("./")) ? marketRepo : nil
         } else {
             repo = repoOf(source: entry["source"])
         }
@@ -244,7 +257,9 @@ public struct LocalCopyLocator: LocalCopyLocating {
     // MARK: - Clones under the listed roots
 
     /// Each listed directory that is a clone, else its direct subdirectories that are
-    /// clones, in file order then name order. No file → nothing.
+    /// clones (hidden names included) and whose real path is a direct child of the listed
+    /// directory's, in file order then name order. A clone has a `.git` directory that is
+    /// not a symbolic link. No file → nothing.
     private func cloneCandidates() -> [String] {
         guard let text = try? String(contentsOfFile: cloneRootsFile, encoding: .utf8) else { return [] }
         var out: [String] = []
@@ -254,35 +269,22 @@ public struct LocalCopyLocator: LocalCopyLocating {
             if line == "~" { line = home } else if line.hasPrefix("~/") { line = home + line.dropFirst(1) }
             guard line.hasPrefix("/") else { continue }
             while line.count > 1 && line.hasSuffix("/") { line.removeLast() }
-            if LocalPath.isDirectory(line + "/.git") {
+            guard let listedReal = LocalPath.real(line) else { continue }
+            if LocalPath.isRealDirectory(line + "/.git") {
                 out.append(line)
                 continue
             }
             let children = (try? FileManager.default.contentsOfDirectory(atPath: line)) ?? []
-            for child in children.sorted() where !child.hasPrefix(".") {
+            for child in children.sorted() {
                 let dir = line + "/" + child
-                if LocalPath.isDirectory(dir + "/.git") { out.append(dir) }
+                // a symbolic link in the listed directory never leads to a clone elsewhere
+                guard let childReal = LocalPath.real(dir),
+                      (childReal as NSString).deletingLastPathComponent == listedReal,
+                      LocalPath.isRealDirectory(dir + "/.git") else { continue }
+                out.append(dir)
             }
         }
         return out
-    }
-
-    /// The `url` of `[remote "origin"]` in the clone's `.git/config`.
-    private func originURL(of dir: String) -> String? {
-        guard let text = try? String(contentsOfFile: dir + "/.git/config", encoding: .utf8) else { return nil }
-        var inOrigin = false
-        for raw in text.split(whereSeparator: \.isNewline) {
-            let line = raw.trimmingCharacters(in: .whitespaces)
-            if line.hasPrefix("[") {
-                inOrigin = line.replacingOccurrences(of: " ", with: "") == "[remote\"origin\"]"
-                continue
-            }
-            guard inOrigin, let eq = line.firstIndex(of: "=") else { continue }
-            if line[..<eq].trimmingCharacters(in: .whitespaces).lowercased() == "url" {
-                return line[line.index(after: eq)...].trimmingCharacters(in: .whitespaces)
-            }
-        }
-        return nil
     }
 }
 
@@ -331,6 +333,55 @@ enum LocalPath {
         guard let data = FileManager.default.contents(atPath: path) else { return nil }
         return try? JSONSerialization.jsonObject(with: data)
     }
+
+    /// A directory that is not a symbolic link (lstat).
+    static func isRealDirectory(_ path: String) -> Bool {
+        var st = stat()
+        return lstat(path, &st) == 0 && (st.st_mode & S_IFMT) == S_IFDIR
+    }
+
+    /// Open `path` for reading without following a symbolic link in its last component
+    /// and without waiting on a special file; -1 with errno set when it cannot be opened.
+    static func openNoFollow(_ path: String) -> Int32 {
+        open(path, O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC)
+    }
+
+    /// The path the open file `fd` has now, as the kernel names it.
+    static func path(ofOpenFile fd: Int32) -> String? {
+        #if canImport(Darwin)
+        var buf = [CChar](repeating: 0, count: Int(MAXPATHLEN))
+        guard fcntl(fd, F_GETPATH, &buf) != -1 else { return nil }
+        return String(cString: buf)
+        #else
+        return real("/proc/self/fd/\(fd)")
+        #endif
+    }
+
+    /// Up to `limit` bytes of the open file `fd`, read until end of file or the limit.
+    static func readAll(fd: Int32, limit: Int) -> Data? {
+        let handle = FileHandle(fileDescriptor: fd, closeOnDealloc: false)
+        var data = Data()
+        while data.count < limit {
+            // nil or empty is the end of the file; only a thrown error is a failed read
+            let chunk: Data?
+            do { chunk = try handle.read(upToCount: limit - data.count) } catch { return nil }
+            guard let chunk, !chunk.isEmpty else { break }
+            data.append(chunk)
+        }
+        return data
+    }
+
+    /// The text of a regular file of at most `maxBytes`, opened without following a
+    /// symbolic link in its last component; nil for anything else.
+    static func readRegularFile(_ path: String, maxBytes: Int) -> String? {
+        let fd = openNoFollow(path)
+        guard fd >= 0 else { return nil }
+        defer { close(fd) }
+        var st = stat()
+        guard fstat(fd, &st) == 0, (st.st_mode & S_IFMT) == S_IFREG,
+              let data = readAll(fd: fd, limit: maxBytes + 1), data.count <= maxBytes else { return nil }
+        return String(data: data, encoding: .utf8)
+    }
 }
 
 public enum LocalCopyError: Error, Equatable, LocalizedError {
@@ -341,6 +392,7 @@ public enum LocalCopyError: Error, Equatable, LocalizedError {
     case tooLarge(String)
     case notUTF8(String)
     case hiddenPath(String)
+    case notRegular(String)
 
     public var errorDescription: String? {
         switch self {
@@ -351,6 +403,7 @@ public enum LocalCopyError: Error, Equatable, LocalizedError {
         case .tooLarge(let a): return "File exceeds the \(LocalCopyReader.maxFileBytes)-byte limit: \(a)"
         case .notUTF8(let a): return "Not a UTF-8 text file: \(a)"
         case .hiddenPath(let a): return "Refusing to read a hidden path (a component starting with '.'): \(a)"
+        case .notRegular(let a): return "Not a regular file or a directory: \(a)"
         }
     }
 }
@@ -386,22 +439,56 @@ public enum LocalCopyReader {
         guard LocalPath.isInside(target, root: copy.root) else { throw LocalCopyError.outsideRoot(address) }
         if hasHiddenComponent(String(target.dropFirst(copy.root.count))) { throw LocalCopyError.hiddenPath(address) }
 
-        if LocalPath.isDirectory(target) {
-            let names = ((try? FileManager.default.contentsOfDirectory(atPath: target)) ?? [])
-                .filter { !$0.hasPrefix(".") }
-                .map { LocalPath.isDirectory(target + "/" + $0) ? $0 + "/" : $0 }
-                .sorted()
+        // The check and the read concern the same file: open the resolved path without
+        // following a link in its last component, then check the path the open file has.
+        let fd = LocalPath.openNoFollow(target)
+        guard fd >= 0 else {
+            throw errno == ELOOP ? LocalCopyError.outsideRoot(address) : LocalCopyError.notFound(address)
+        }
+        defer { close(fd) }
+        guard let opened = LocalPath.path(ofOpenFile: fd), LocalPath.isInside(opened, root: copy.root) else {
+            throw LocalCopyError.outsideRoot(address)
+        }
+        if hasHiddenComponent(String(opened.dropFirst(copy.root.count))) { throw LocalCopyError.hiddenPath(address) }
+        var st = stat()
+        guard fstat(fd, &st) == 0 else { throw LocalCopyError.notFound(address) }
+
+        switch st.st_mode & S_IFMT {
+        case S_IFDIR:
+            let names = try listing(of: fd, address: address)
             var lines = Array(names.prefix(maxListing))
             if names.count > maxListing { lines.append("(\(names.count - maxListing) more entries not listed)") }
             return TextSanitize.truncateUTF8(TextSanitize.forModel(lines.joined(separator: "\n")), maxBytes: maxBytes)
+        case S_IFREG:
+            if Int64(st.st_size) > Int64(maxFileBytes) { throw LocalCopyError.tooLarge(address) }
+            guard let data = LocalPath.readAll(fd: fd, limit: maxFileBytes + 1) else { throw LocalCopyError.notFound(address) }
+            if data.count > maxFileBytes { throw LocalCopyError.tooLarge(address) }
+            guard let text = String(data: data, encoding: .utf8) else { throw LocalCopyError.notUTF8(address) }
+            return TextSanitize.truncateUTF8(TextSanitize.forModel(text), maxBytes: maxBytes)
+        default:
+            throw LocalCopyError.notRegular(address)
         }
+    }
 
-        let size = (try? FileManager.default.attributesOfItem(atPath: target)[.size] as? NSNumber)?.intValue ?? 0
-        if size > maxFileBytes { throw LocalCopyError.tooLarge(address) }
-        guard let data = FileManager.default.contents(atPath: target) else { throw LocalCopyError.notFound(address) }
-        if data.count > maxFileBytes { throw LocalCopyError.tooLarge(address) }
-        guard let text = String(data: data, encoding: .utf8) else { throw LocalCopyError.notUTF8(address) }
-        return TextSanitize.truncateUTF8(TextSanitize.forModel(text), maxBytes: maxBytes)
+    /// The names in the open directory `fd`, sorted, without names starting with `.`; an
+    /// entry that is a directory itself gets a trailing `/` (a symbolic link is not followed).
+    private static func listing(of fd: Int32, address: String) throws -> [String] {
+        let dirFD = dup(fd)
+        guard dirFD >= 0, let dir = fdopendir(dirFD) else {
+            if dirFD >= 0 { close(dirFD) }
+            throw LocalCopyError.notFound(address)
+        }
+        defer { closedir(dir) }
+        var names: [String] = []
+        while let entry = readdir(dir) {
+            var raw = entry.pointee.d_name
+            let name = withUnsafeBytes(of: &raw) { String(cString: $0.bindMemory(to: CChar.self).baseAddress!) }
+            if name.hasPrefix(".") { continue }
+            var st = stat()
+            let isDir = fstatat(fd, name, &st, AT_SYMLINK_NOFOLLOW) == 0 && (st.st_mode & S_IFMT) == S_IFDIR
+            names.append(isDir ? name + "/" : name)
+        }
+        return names.sorted()
     }
 
     /// Whether any `/`-separated component starts with `.` (`.` and `..` included).

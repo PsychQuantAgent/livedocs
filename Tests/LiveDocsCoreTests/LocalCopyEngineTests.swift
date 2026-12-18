@@ -12,6 +12,24 @@ private struct StatusHTTP: HTTPClient {
     }
 }
 
+/// Answers every GET with one status (or fails without an answer) and records the URLs asked for.
+private final class ProbeHTTP: HTTPClient, @unchecked Sendable {
+    struct NoAnswer: Error {}
+    private let lock = NSLock()
+    private var _urls: [String] = []
+    let status: Int?
+    init(status: Int?) { self.status = status }
+    var urls: [String] { lock.lock(); defer { lock.unlock() }; return _urls }
+    func get(_ url: String, headers: [String: String]) async throws -> HTTPResponse {
+        lock.lock(); _urls.append(url); lock.unlock()
+        guard let status else { throw NoAnswer() }
+        return HTTPResponse(status: status, contentType: "text/html", body: Data("page".utf8))
+    }
+    func post(_ url: String, body: Data, headers: [String: String]) async throws -> HTTPResponse {
+        HTTPResponse(status: 404, contentType: "text/html", body: Data())
+    }
+}
+
 /// A locator that records every lookup and answers from a fixed list.
 private final class RecordingLocator: LocalCopyLocating, @unchecked Sendable {
     private let lock = NSLock()
@@ -71,5 +89,26 @@ final class LocalCopyEngineTests: XCTestCase {
         let engine = DiscoveryEngine(http: StatusHTTP(ok: []), localCopies: locator)
         _ = await engine.resolveSources(.init(library: "react"))
         XCTAssertEqual(locator.lookups, [])
+    }
+
+    // spec-example: local-copy-source / anonymous probe answers
+    func testAnonymousProbeAnswers() async {
+        let page = "https://github.com/example-org/private-tools"
+        // status (nil = the request fails without an answer), whether the page is listed
+        let rows: [(Int?, Bool)] = [(200, true), (204, true), (404, false), (429, false), (500, false), (nil, false)]
+        for (status, readable) in rows {
+            let http = ProbeHTTP(status: status)
+            let engine = DiscoveryEngine(http: http, localCopies: RecordingLocator(answer: [pluginCopy]))
+            let sources = await engine.resolveSources(.init(repo: RepoID(parsing: "example-org/private-tools")))
+            let label = status.map(String.init) ?? "no answer"
+            XCTAssertEqual(http.urls, [page], label)
+            if readable {
+                XCTAssertEqual(sources.map(\.kind), [.repoReadme], label)
+                XCTAssertEqual(sources.first?.url, page, label)
+            } else {
+                XCTAssertEqual(sources.map(\.kind), [.localCopy], label)
+                XCTAssertEqual(sources.first?.url, "local+plugin://docs-plugin@example-market/", label)
+            }
+        }
     }
 }
