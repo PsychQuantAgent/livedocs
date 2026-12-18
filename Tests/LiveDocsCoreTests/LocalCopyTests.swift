@@ -1008,8 +1008,9 @@ final class LocalCopyTests: XCTestCase {
                         .copies(ofRepo: target).count, 0)
     }
 
-    /// The url `git config -f <file> --get remote.origin.url` reads, or nil when git reads none.
-    private func gitConfigURL(_ file: String) throws -> String? {
+    /// The exit status of `git config -f <file> --get remote.origin.url` and the url it reads
+    /// (nil when it reads none): 1 means the key is missing, 128 that git refused the file.
+    private func gitConfigURL(_ file: String) throws -> (status: Int32, url: String?) {
         let p = Process()
         p.executableURL = URL(fileURLWithPath: "/usr/bin/env")
         p.arguments = ["git", "config", "-f", file, "--get", "remote.origin.url"]
@@ -1021,9 +1022,9 @@ final class LocalCopyTests: XCTestCase {
         try p.run()
         var bytes = [UInt8](out.fileHandleForReading.readDataToEndOfFile())
         p.waitUntilExit()
-        guard p.terminationStatus == 0 else { return nil }
+        guard p.terminationStatus == 0 else { return (p.terminationStatus, nil) }
         if bytes.last == 0x0A { bytes.removeLast() }
-        return String(decoding: bytes, as: UTF8.self)
+        return (0, String(decoding: bytes, as: UTF8.self))
     }
 
     // spec-example: local-copy-source / blanks as git reads them
@@ -1041,7 +1042,13 @@ final class LocalCopyTests: XCTestCase {
             XCTAssertEqual(GitConfig.parse(bytes: bytes).flatMap(GitConfig.originURL), expected, label)
             let file = fx.home + "/blank-case"
             try Data(bytes).write(to: URL(fileURLWithPath: file))
-            XCTAssertEqual(try gitConfigURL(file), expected, "git: " + label)
+            let git = try gitConfigURL(file)
+            XCTAssertEqual(git.url, expected, "git: " + label)
+            if expected == nil {
+                // none read because the file is invalid, not because it has no url
+                XCTAssertNil(GitConfig.parse(bytes: bytes), label)
+                XCTAssertEqual(git.status, 128, "git: " + label)
+            }
         }
     }
 
