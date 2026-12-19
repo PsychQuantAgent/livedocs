@@ -216,6 +216,7 @@ When no installed plugin of the repository is found, the system SHALL look for g
 | `~/code` | `<home>/code/private-tools/.git` is a symbolic link to a `.git` directory | none |
 | `~/code` | the clone's config writes `[Remote "origin"]` and a quoted url with a trailing comment | `<home>/code/private-tools` |
 | `~/code` | the clone's origin is `git://github.com/example-org/private-tools.git` | none |
+| `~/code` | the clone's origin is `ssh://git@github.com/example-org/private-tools.git` | `<home>/code/private-tools` |
 | `~/code` | the clone's origin is `GIT@github.com:example-org/private-tools.git` | none |
 | `~/code` | the clone's origin is `git@GitHub.com:example-org/private-tools.git` | `<home>/code/private-tools` |
 | `~/code` | the clone's origin is `git@github`, the byte `0x0E`, `com:example-org/private-tools.git` | none |
@@ -318,21 +319,20 @@ In every row the clone-roots file lists, by absolute path, a directory that hold
 
 
 <!-- @trace
-source: idd-64-fix14
-updated: 2026-12-19
+source: idd-64-fix15
+updated: 2026-12-20
 code:
   - Sources/CheLiveDocsMCP/GitInfo.swift
-  - Sources/LiveDocsCore/HTTPClient.swift
-  - Sources/LiveDocsCore/LocalCopy.swift
+  - Sources/LiveDocsCore/GitConfig.swift
   - Tests/CheLiveDocsMCPTests/GitInfoTests.swift
-  - Tests/LiveDocsCoreTests/LocalCopyEngineTests.swift
   - Tests/LiveDocsCoreTests/LocalCopyTests.swift
+  - plugins/livedocs/skills/look-up/SKILL.md
 -->
 
 ---
 ### Requirement: A local-copy source states which copy it is and the remote as of the last sync
 
-A `localCopy` source SHALL report, beside the fields every source has, which copy it is and its version, and the remote's state as of the last sync, determined from local data only and without network access. For an installed plugin: the copy is `<plugin>@<marketplace>`, its version is the installed version, the remote version is the version the marketplace's local plugin list gives for that plugin, and the remote is newer when that version is greater when compared as dot-separated numbers of any size (each part by its value, leading zeros ignored, with no upper limit). For a clone: the copy is the clone directory, its version is the commit `HEAD` names when that commit exists in the clone (otherwise the version is unknown), and the remote is newer when the upstream of the checked-out branch belongs to the remote `origin` (its remote is `origin` and its ref is under `refs/remotes/origin/`) and `git rev-list --count HEAD..@{upstream}` reports more than zero. What git prints SHALL be taken as written, with only the line feed git ends its output with dropped, so that a branch whose name ends in a character Unicode counts as a blank (U+00A0, for one) is still found; the checked-out branch's name SHALL NOT be passed back to git, so that a branch whose name is not valid UTF-8 is handled like any other. Git SHALL be run only on data of the clone itself: with the clone's own `.git` directory named explicitly so that no other repository is found, without fetching missing objects, without replacement objects (`refs/replace/`), without the user's global or system git configuration, and with an environment holding only `PATH`, `HOME`, `TMPDIR`, the locale variables and the git variables this capability sets, so that no inherited git variable reaches it. Git SHALL NOT be run at all for a partial clone (a clone whose configuration sets `promisor` or `partialclonefilter` on a remote, or names `extensions.partialClone`), for a clone whose configuration contains an `include` or `includeIf` section, for a clone whose object store lists alternates (`.git/objects/info/alternates` or `.git/objects/info/http-alternates`), for a clone whose `.git` holds a `commondir` file (which points git at another repository's data), for a clone whose configuration has an `extensions.worktreeConfig` entry with any value, false included, or whose `.git` holds `config.worktree`, or for a clone whose `.git` contains a symbolic link anywhere, an entry that cannot be read or whose kind cannot be told, or more than 100,000 entries; the version and remote state of such a clone are unknown. When the remote state cannot be determined (no marketplace version, no upstream, an upstream that is not a remote-tracking branch of `origin`, a partial clone, a clone with an `include`, alternates, `commondir`, a worktree config or a symbolic link inside `.git`, a `.git` that is not a repository, a version that is not dot-separated numbers), the source SHALL report it as unknown rather than as not newer. The `fidelity` of a `localCopy` source SHALL be `high`.
+A `localCopy` source SHALL report, beside the fields every source has, which copy it is and its version, and the remote's state as of the last sync, determined from local data only and without network access. For an installed plugin: the copy is `<plugin>@<marketplace>`, its version is the installed version, the remote version is the version the marketplace's local plugin list gives for that plugin, and the remote is newer when that version is greater when compared as dot-separated numbers of any size (each part by its value, leading zeros ignored, with no upper limit). For a clone: the copy is the clone directory, its version is the commit `HEAD` names when that commit exists in the clone (otherwise the version is unknown) — the commit of the checked-out branch, or the commit a detached `HEAD` holds, never a tag or another ref that is itself named `HEAD`, so that a branch without a commit yet has no version — and the remote is newer when the upstream of the checked-out branch belongs to the remote `origin` (its remote is `origin` and its ref is under `refs/remotes/origin/`) and `git rev-list --count HEAD..@{upstream}` reports more than zero. What git prints SHALL be taken as written, with only the line feed git ends its output with dropped, so that a branch whose name ends in a character Unicode counts as a blank (U+00A0, for one) is still found; the checked-out branch's name SHALL NOT be passed back to git, so that a branch whose name is not valid UTF-8 is handled like any other. Git SHALL be run only on data of the clone itself: with the clone's own `.git` directory named explicitly so that no other repository is found, without fetching missing objects, without replacement objects (`refs/replace/`), without the user's global or system git configuration, and with an environment holding only `PATH`, `HOME`, `TMPDIR`, the locale variables and the git variables this capability sets, so that no inherited git variable reaches it. Git SHALL NOT be run at all for a partial clone (a clone whose configuration sets `promisor` or `partialclonefilter` on a remote, or names `extensions.partialClone`), for a clone whose configuration contains an `include` or `includeIf` section, for a clone whose object store lists alternates (`.git/objects/info/alternates` or `.git/objects/info/http-alternates`), for a clone whose `.git` holds a `commondir` file (which points git at another repository's data), for a clone whose configuration has an `extensions.worktreeConfig` entry with any value, false included, or whose `.git` holds `config.worktree`, or for a clone whose `.git` contains a symbolic link anywhere, an entry that cannot be read or whose kind cannot be told, or more than 100,000 entries; the version and remote state of such a clone are unknown. Each setting SHALL be judged by the full key git reads — `include` and the `extensions` keys without a subsection, `includeIf` and the remote keys with one — so that a setting git does not read as one of these does not keep git from running. When the remote state cannot be determined (no marketplace version, no upstream, an upstream that is not a remote-tracking branch of `origin`, a partial clone, a clone with an `include`, alternates, `commondir`, a worktree config or a symbolic link inside `.git`, a `.git` that is not a repository, a version that is not dot-separated numbers), the source SHALL report it as unknown rather than as not newer. The `fidelity` of a `localCopy` source SHALL be `high`.
 
 #### Scenario: An installed plugin behind its marketplace
 
@@ -427,17 +427,36 @@ A `localCopy` source SHALL report, beside the fields every source has, which cop
 - **WHEN** its version is read
 - **THEN** the version is the commit `HEAD` names, and git runs with `GIT_CONFIG_NOSYSTEM=1` and `GIT_CONFIG_GLOBAL=/dev/null`
 
+##### Example: settings that are none of these
+
+In every row the listed clone of `example-org/private-tools` also has a valid origin, and git is run: the version is the commit `HEAD` names.
+
+| Also in its `.git/config` |
+| --- |
+| `worktreeConfig = true` in `[extensions "tools"]` |
+| `partialClone = origin` in `[extensions "tools"]` |
+| `promisor = true` in `[remote]` (no remote is named) |
+| `path = ../shared.config` in `[include "x"]` |
+| `path = ../shared.config` in `[includeIf]` (no condition) |
+
+##### Example: what HEAD names
+
+| A real clone in which | Version |
+| --- | --- |
+| the branch `main` is checked out and has a commit | that commit |
+| `HEAD` is detached at a commit, and `refs/tags/HEAD` names another commit | the commit `HEAD` is detached at |
+| the checked-out branch has no commit yet, and `refs/tags/HEAD` names a commit | unknown |
+
 
 <!-- @trace
-source: idd-64-fix14
-updated: 2026-12-19
+source: idd-64-fix15
+updated: 2026-12-20
 code:
   - Sources/CheLiveDocsMCP/GitInfo.swift
-  - Sources/LiveDocsCore/HTTPClient.swift
-  - Sources/LiveDocsCore/LocalCopy.swift
+  - Sources/LiveDocsCore/GitConfig.swift
   - Tests/CheLiveDocsMCPTests/GitInfoTests.swift
-  - Tests/LiveDocsCoreTests/LocalCopyEngineTests.swift
   - Tests/LiveDocsCoreTests/LocalCopyTests.swift
+  - plugins/livedocs/skills/look-up/SKILL.md
 -->
 
 ---
@@ -595,22 +614,27 @@ code:
 ---
 ### Requirement: The look-up skill routes private repository documentation to local copies
 
-The look-up skill SHALL treat a question about the documentation of a named GitHub repository as `has-local` when the repository cannot be read remotely, call `resolve_source` with `repo`, and read the listed `localCopy` source with `fetch_docs`. For a local copy the skill SHALL NOT call `latest_version`: the `local` object's `remote_newer` alone decides whether to ask about an update. The local copy SHALL be the answer, following the defer-to-local invariant of the `version-reconciliation` capability; when the source reports the remote as newer, the skill SHALL ask the user whether to update the local copy before answering, and the update SHALL be run by the agent only after the user confirms; the MCP server SHALL NOT update anything. The update command for a clone SHALL be run in the clone's directory (the `copy` the source reports), passed to git as one argument: as one argv element, or, through a shell, inside single quotes with each `'` written as `'\''`; never inside double quotes, where the shell would still expand `$` and backquotes; and not in the current working directory. After an update the skill SHALL call `resolve_source` again and cite the version it then reports, not the version from before the update; when that call lists no `localCopy` source (the repository answered this time), the skill SHALL say the copy's version is unknown. When the update fails, the skill SHALL say that the copy was not updated, read the copy's version again, and answer from the copy as it is, without trying another way to update. When the remote state is unknown, the skill SHALL say so instead of claiming the copy is current.
+The look-up skill SHALL treat a question about the documentation of a named GitHub repository as `has-local` when the repository cannot be read remotely, call `resolve_source` with `repo`, and read the listed `localCopy` source with `fetch_docs`. For a local copy the skill SHALL NOT call `latest_version`: the `local` object's `remote_newer` alone decides whether to ask about an update. The local copy SHALL be the answer, following the defer-to-local invariant of the `version-reconciliation` capability; when the source reports the remote as newer, the skill SHALL ask the user whether to update the local copy before answering, and the update SHALL be run by the agent only after the user confirms; the MCP server SHALL NOT update anything. The update command for a clone SHALL be the one line the skill gives: it clears git's repository-local environment variables (those `git rev-parse --local-env-vars` lists, `GIT_DIR` and `GIT_INDEX_FILE` among them), enters the clone's directory (the `copy` the source reports), and pulls with `--ff-only` only when git reports that directory as the top of its work tree, so that no inherited variable and no enclosing repository makes it act on another copy; when any step fails, nothing is updated. The directory SHALL be written inside single quotes with each `'` written as `'\''`, never inside double quotes, where the shell would still expand `$` and backquotes. After an update the skill SHALL call `resolve_source` again and cite the version it then reports, not the version from before the update; when that call lists no `localCopy` source (the repository answered this time), the skill SHALL say the copy's version is unknown. When the update fails, the skill SHALL say that the copy was not updated, read the copy's version again, and answer from the copy as it is, without trying another way to update. When the remote state is unknown, the skill SHALL say so instead of claiming the copy is current.
 
-No executable check: the skill is prose that the model follows; a test can only check that words exist in the file, not that the model routes by them.
+No executable check for the routing: the skill is prose that the model follows, and a test can only check that words exist in the file, not that the model routes by them. The update line is checked by running it.
 
 #### Scenario: A private plugin's references are read locally
 
 - **WHEN** the user asks what an installed private plugin's references say
 - **THEN** the skill reads them through a `localCopy` source and answers from them, asking about an update first if the remote is newer
 
+##### Example: update command acts on the named clone
+
+- **GIVEN** two clones of one origin, both one commit behind it, the first at a path holding a space and a `'`, and `GIT_DIR`, `GIT_WORK_TREE` and `GIT_INDEX_FILE` in the environment naming the second
+- **WHEN** the skill's update line is run for the first clone, in bash and in zsh
+- **THEN** the first clone is at the origin's commit and the second is unchanged; run for a subdirectory of a clone, the line fails and that clone is unchanged; and run while the shell holds `GIT_DIR` read-only, so that it cannot be cleared, the line fails and neither clone changes
+
 <!-- @trace
-source: idd-64-fix6
-updated: 2026-12-18
+source: idd-64-fix15
+updated: 2026-12-20
 code:
-  - README.md
   - Sources/CheLiveDocsMCP/GitInfo.swift
-  - Sources/LiveDocsCore/LocalCopy.swift
+  - Sources/LiveDocsCore/GitConfig.swift
   - Tests/CheLiveDocsMCPTests/GitInfoTests.swift
   - Tests/LiveDocsCoreTests/LocalCopyTests.swift
   - plugins/livedocs/skills/look-up/SKILL.md
