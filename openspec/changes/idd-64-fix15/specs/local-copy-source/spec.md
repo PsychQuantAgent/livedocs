@@ -267,4 +267,4 @@ No executable check for the routing: the skill is prose that the model follows, 
 
 - **GIVEN** two clones of one origin, both one commit behind it, the first at a path holding a space and a `'`, and `GIT_DIR`, `GIT_WORK_TREE` and `GIT_INDEX_FILE` in the environment naming the second
 - **WHEN** the skill's update line is run for the first clone, in bash and in zsh
-- **THEN** the first clone is at the origin's commit and the second is unchanged; and run for a subdirectory of a clone, the line fails and that clone is unchanged
+- **THEN** the first clone is at the origin's commit and the second is unchanged; run for a subdirectory of a clone, the line fails and that clone is unchanged; and run while the shell holds `GIT_DIR` read-only, so that it cannot be cleared, the line fails and neither clone changes

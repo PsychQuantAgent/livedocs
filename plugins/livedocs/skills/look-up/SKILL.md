@@ -86,7 +86,7 @@ upgrade prompt. A bare conceptual question with no consuming project → skip th
     only if they confirm:
 
     ```sh
-    ( unset $(git rev-parse --local-env-vars); cd '<local.copy>' && [ "$(git rev-parse --show-toplevel)" = "$(pwd -P)" ] && git pull --ff-only )
+    ( unset $(git rev-parse --local-env-vars) && cd '<local.copy>' && [ "$(git rev-parse --show-toplevel)" = "$(pwd -P)" ] && git pull --ff-only )
     ```
 
     It clears the git variables that would point git at another repository (`GIT_DIR`,

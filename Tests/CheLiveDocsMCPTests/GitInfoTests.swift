@@ -185,10 +185,10 @@ final class GitInfoTests: XCTestCase {
             commit(work, "b.txt")
             git(["push", "-q", "origin", "main"], in: work)
             let before = rev(other), tip = rev(work)
-            func run(_ directory: String) throws -> Int32 {
+            func run(_ directory: String, after prefix: String = "") throws -> Int32 {
                 let p = Process()
                 p.executableURL = URL(fileURLWithPath: shell)
-                p.arguments = ["-c", line.replacingOccurrences(of: "<local.copy>", with: directory.replacingOccurrences(of: "'", with: "'\\''"))]
+                p.arguments = ["-c", prefix + line.replacingOccurrences(of: "<local.copy>", with: directory.replacingOccurrences(of: "'", with: "'\\''"))]
                 var env = ProcessInfo.processInfo.environment
                 env["GIT_CONFIG_GLOBAL"] = "/dev/null"; env["GIT_CONFIG_NOSYSTEM"] = "1"
                 env["GIT_DIR"] = other + "/.git"; env["GIT_WORK_TREE"] = other; env["GIT_INDEX_FILE"] = other + "/.git/index"
@@ -200,6 +200,10 @@ final class GitInfoTests: XCTestCase {
             try FileManager.default.createDirectory(atPath: named + "/sub", withIntermediateDirectories: true)
             XCTAssertNotEqual(try run(named + "/sub"), 0, shell)
             XCTAssertEqual(rev(named), before, shell)
+            // a variable the shell cannot clear stops the line: the pull would act on the other clone
+            XCTAssertNotEqual(try run(named, after: "readonly GIT_DIR; "), 0, shell)
+            XCTAssertEqual(rev(named), before, shell)
+            XCTAssertEqual(rev(other), before, shell)
             XCTAssertEqual(try run(named), 0, shell)
             XCTAssertEqual(rev(named), tip, shell)
             XCTAssertEqual(rev(other), before, shell)
