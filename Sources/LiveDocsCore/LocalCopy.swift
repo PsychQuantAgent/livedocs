@@ -210,7 +210,7 @@ public struct LocalCopyLocator: LocalCopyLocating {
                 && !FileManager.default.fileExists(atPath: root + "/.git/config.worktree")
                 && !LocalPath.hasLinkUnreadableOrTooMany(root + "/.git", limit: gitEntryLimit)
             let behind = ownData ? git.commitsBehindUpstream(of: root) : nil
-            return LocalCopy(kind: .clone, copy: dir, root: root, version: ownData ? git.head(of: root) : nil,
+            return LocalCopy(kind: .clone, copy: root, root: root, version: ownData ? git.head(of: root) : nil,
                              remoteVersion: nil, remoteNewer: behind.map { $0 > 0 }, asOf: "last fetch",
                              address: "\(LocalCopyReader.cloneScheme)\(repo.owner)/\(repo.name)/")
         }

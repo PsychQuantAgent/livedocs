@@ -82,22 +82,28 @@ upgrade prompt. A bare conceptual question with no consuming project → skip th
     answer to a has-local query.
   - For a **local copy** the "web-latest" signal is the `local` object's `remote_newer` (no web
     request is made for it): `true` → ask the user whether to update the copy (a plugin:
-    `claude plugin update <plugin>@<marketplace>`; a clone: the one line below, as it is), run it
+    `claude plugin update <plugin>@<marketplace>`; a clone: the command below, as it is), run it
     only if they confirm:
 
     ```sh
-    ( unset $(git rev-parse --local-env-vars) && cd '<local.copy>' && [ "$(git rev-parse --show-toplevel)" = "$(pwd -P)" ] && git pull --ff-only )
+    ( v=$(git rev-parse --local-env-vars) && [ -n "$v" ] && unset $(echo "$v") &&
+      cd '<local.copy>' && [ "$(pwd -P)" = "$PWD" ] &&
+      [ "$(git rev-parse --show-toplevel)" = "$PWD" ] &&
+      [ "$(git rev-parse HEAD)" = '<local.version>' ] &&
+      git pull --ff-only )
     ```
 
     It clears the git variables that would point git at another repository (`GIT_DIR`,
-    `GIT_INDEX_FILE`, …) and pulls only when git reports that folder as the top of its work tree;
-    do not shorten it to `git -C`. Replace `<local.copy>` with `local.copy`, keeping the single
-    quotes and writing each `'` in it as `'\''` — never double quotes, where `$` and backquotes
-    would still be expanded. Then call `resolve_source{repo}` again and answer from the updated copy, citing the version it now
+    `GIT_INDEX_FILE`, …), then pulls only when that folder is still the clone the user agreed to:
+    the same real path, the top of its work tree, at the version you showed them. Do not shorten
+    it to `git -C`. Replace `<local.copy>` and `<local.version>` with the `local` object's values,
+    keeping the single quotes and writing each `'` in the path as `'\''` — never double quotes,
+    where `$` and backquotes would still be expanded. Then call `resolve_source{repo}` again and answer from the updated copy, citing the version it now
     reports (not the one from before the update; when that call lists no `localCopy` source
-    because the repository answered this time, say the copy's version is unknown). If the line fails (a diverged clone makes
-    `pull --ff-only` refuse; a folder that is not the top of its clone is refused before it), say the copy was not updated, call `resolve_source{repo}` again for
-    its version, and answer from the copy as it is — do not try another way to update it;
+    because the repository answered this time, say the copy's version is unknown). If the command fails (a diverged clone makes
+    `pull --ff-only` refuse; a folder that is no longer the clone the user agreed to is refused
+    before it), say the copy's files were not updated — not that nothing changed, since the pull
+    may have fetched — call `resolve_source{repo}` again for its version, and answer from the copy as it is — do not try another way to update it;
     declined or `false` → answer from the copy as is;
     `null` → answer from the copy and say the remote state is unknown.
 
@@ -156,7 +162,13 @@ separate classification); any remaining tokens are a **topic filter** applied
 when reading the fetched docs:
 
 1. **URL** — token starts with `http://` or `https://` (scheme match is
-   case-insensitive). Default route: `resolve_source{docs_url}` → `fetch_docs`.
+   case-insensitive). A **GitHub repository page** — host `github.com`, path exactly
+   `/<owner>/<name>`, with or without `.git` or a trailing `/` — goes to
+   `resolve_source{repo:"<owner>/<name>"}` → `fetch_docs`, so that a private repository is
+   looked for among the local copies. Any other URL: `resolve_source{docs_url}` → `fetch_docs`;
+   when that gives no source, or the page cannot be read, for a URL deeper inside a GitHub
+   repository (`https://github.com/<owner>/<name>/…`), call
+   `resolve_source{repo:"<owner>/<name>"}` before any introspection.
    Route to `introspect{kind:"openapi"|"graphql"}` instead only when the path is
    a named API schema/endpoint (case-insensitive: `/graphql` → graphql;
    `/openapi.json`, `/openapi.yaml`, `/swagger.json`, `/swagger.yaml` → openapi),

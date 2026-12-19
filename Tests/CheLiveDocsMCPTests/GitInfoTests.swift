@@ -1,5 +1,6 @@
 import XCTest
 @testable import CheLiveDocsMCP
+import LiveDocsCore
 
 /// `ProcessGitInfo` against real git repositories: a bare `origin` and clones of it,
 /// built in a temporary directory with the user's git configuration switched off.
@@ -9,7 +10,8 @@ final class GitInfoTests: XCTestCase {
     override func setUpWithError() throws {
         let raw = (NSTemporaryDirectory() as NSString).appendingPathComponent("livedocs-git-\(UUID().uuidString)")
         try FileManager.default.createDirectory(atPath: raw, withIntermediateDirectories: true)
-        base = (raw as NSString).resolvingSymlinksInPath
+        let real = realpath(raw, nil)!   // the real path, as a clone's `copy` reports it
+        base = String(cString: real); free(real)
         guard ProcessRunner.resolveExecutable("git") != nil else { throw XCTSkip("git is not installed") }
     }
 
@@ -164,50 +166,114 @@ final class GitInfoTests: XCTestCase {
         XCTAssertNil(ProcessGitInfo().head(of: unborn))
     }
 
-    // spec-example: local-copy-source / update command acts on the named clone
-    func testUpdateCommandActsOnTheNamedClone() throws {
+    /// The update command as the look-up skill gives it: the fenced block that clears git's variables.
+    private func updateCommand() throws -> String {
         let packageRoot = URL(fileURLWithPath: #filePath)
             .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
         let skill = try String(contentsOf: packageRoot.appendingPathComponent("plugins/livedocs/skills/look-up/SKILL.md"), encoding: .utf8)
-        let line = try XCTUnwrap(skill.components(separatedBy: "\n").map { $0.trimmingCharacters(in: .whitespaces) }
-            .first { $0.contains("--local-env-vars") && $0.contains("pull --ff-only") && $0.contains("'<local.copy>'") },
-            "the skill gives no update line")
-        XCTAssertEqual(line.components(separatedBy: "'<local.copy>'").count, 2, "the directory is written once: \(line)")
-        for shell in ["/bin/bash", "/bin/zsh"] {
-            let tag = (shell as NSString).lastPathComponent
-            let origin = base + "/\(tag)-origin.git", work = base + "/\(tag)-work"
-            let named = base + "/\(tag) it's named", other = base + "/\(tag)-other"
-            git(["init", "-q", "--bare", origin])
-            git(["clone", "-q", origin, work])
-            commit(work, "a.txt")
-            git(["push", "-q", "-u", "origin", "main"], in: work)
-            git(["clone", "-q", origin, named]); git(["clone", "-q", origin, other])
-            commit(work, "b.txt")
-            git(["push", "-q", "origin", "main"], in: work)
-            let before = rev(other), tip = rev(work)
-            func run(_ directory: String, after prefix: String = "") throws -> Int32 {
-                let p = Process()
-                p.executableURL = URL(fileURLWithPath: shell)
-                p.arguments = ["-c", prefix + line.replacingOccurrences(of: "<local.copy>", with: directory.replacingOccurrences(of: "'", with: "'\\''"))]
+        let block = try XCTUnwrap(skill.components(separatedBy: "```sh\n").dropFirst()
+            .compactMap { $0.components(separatedBy: "```").first }.first { $0.contains("--local-env-vars") }, "the skill gives no update command")
+        for placeholder in ["'<local.copy>'", "'<local.version>'"] {
+            XCTAssertEqual(block.components(separatedBy: placeholder).count, 2, "\(placeholder) is written once: \(block)")
+        }
+        return block
+    }
+
+    // spec-example: local-copy-source / update command acts on the named clone
+    func testUpdateCommandActsOnTheNamedClone() throws {
+        let command = try updateCommand(), fm = FileManager.default
+        // one origin and a clone one commit behind it; every case works on copies of that clone
+        let origin = base + "/origin.git", work = base + "/work", clone = base + "/clone", foreign = base + "/foreign"
+        git(["init", "-q", "--bare", origin])
+        git(["clone", "-q", origin, work])
+        commit(work, "a.txt")
+        git(["push", "-q", "-u", "origin", "main"], in: work)
+        git(["clone", "-q", origin, clone])
+        commit(work, "b.txt")
+        git(["push", "-q", "origin", "main"], in: work)
+        let before = rev(clone), tip = rev(work)
+        // another repository, also behind an origin of its own
+        let foreignOrigin = base + "/foreign.git", foreignWork = base + "/foreign-work"
+        git(["init", "-q", "--bare", foreignOrigin])
+        git(["clone", "-q", foreignOrigin, foreignWork])
+        commit(foreignWork, "x.txt")
+        git(["push", "-q", "-u", "origin", "main"], in: foreignWork)
+        git(["clone", "-q", foreignOrigin, foreign])
+        commit(foreignWork, "y.txt")
+        git(["push", "-q", "origin", "main"], in: foreignWork)
+        let foreignBefore = rev(foreign)
+        // a git that cannot list its variables and is the real one otherwise
+        let fakeBin = base + "/bin", realGit = ProcessRunner.resolveExecutable("git")!
+        try fm.createDirectory(atPath: fakeBin, withIntermediateDirectories: true)
+        try "#!/bin/sh\n[ \"$2\" = --local-env-vars ] && exit 1\nexec '\(realGit)' \"$@\"\n"
+            .write(toFile: fakeBin + "/git", atomically: true, encoding: .utf8)
+        try fm.setAttributes([.posixPermissions: 0o755], ofItemAtPath: fakeBin + "/git")
+
+        enum Case: String, CaseIterable { case plain, subdirectory, link, replaced, readonly, noList, diverged }
+        for (shell, flags) in [("/bin/bash", ["-c"]), ("/bin/zsh", ["-f", "-c"])] {
+            for c in Case.allCases {
+                let label = "\(shell) \(c.rawValue)", dir = base + "/" + (shell as NSString).lastPathComponent + "-" + c.rawValue
+                let named = dir + "/it's named", other = dir + "/other"
+                try fm.createDirectory(atPath: dir, withIntermediateDirectories: true)
+                try fm.copyItem(atPath: c == .replaced ? foreign : clone, toPath: named)
+                try fm.copyItem(atPath: clone, toPath: other)
+                var given = named, version = before, prefix = ""
                 var env = ProcessInfo.processInfo.environment
                 env["GIT_CONFIG_GLOBAL"] = "/dev/null"; env["GIT_CONFIG_NOSYSTEM"] = "1"
                 env["GIT_DIR"] = other + "/.git"; env["GIT_WORK_TREE"] = other; env["GIT_INDEX_FILE"] = other + "/.git/index"
+                switch c {
+                case .plain, .replaced: break
+                case .subdirectory:
+                    given = named + "/sub"
+                    try fm.createDirectory(atPath: given, withIntermediateDirectories: true)
+                case .link:
+                    given = dir + "/link"
+                    try fm.createSymbolicLink(atPath: given, withDestinationPath: named)
+                case .readonly: prefix = "readonly GIT_DIR; "
+                case .noList:
+                    // only `GIT_DIR` is left, which the check of the work tree's top cannot see
+                    env["PATH"] = fakeBin + ":" + (env["PATH"] ?? "/usr/bin:/bin")
+                    env["GIT_WORK_TREE"] = nil; env["GIT_INDEX_FILE"] = nil
+                case .diverged:
+                    commit(named, "local.txt")
+                    version = rev(named)
+                }
+                let p = Process()
+                p.executableURL = URL(fileURLWithPath: shell)
+                p.arguments = flags + [prefix + command
+                    .replacingOccurrences(of: "<local.copy>", with: given.replacingOccurrences(of: "'", with: "'\\''"))
+                    .replacingOccurrences(of: "<local.version>", with: version)]
                 p.environment = env
                 p.standardOutput = FileHandle.nullDevice; p.standardError = FileHandle.nullDevice
                 try p.run(); p.waitUntilExit()
-                return p.terminationStatus
+                XCTAssertEqual(p.terminationStatus == 0, c == .plain, label)
+                XCTAssertEqual(rev(named), c == .plain ? tip : c == .replaced ? foreignBefore : version, label)
+                XCTAssertEqual(git(["status", "--porcelain"], in: named), "", label)
+                XCTAssertEqual(rev(other), before, label)
+                XCTAssertEqual(rev(other, "origin/main"), before, label)
+                // the fetch inside the pull stays when the pull cannot fast-forward
+                if c == .diverged { XCTAssertEqual(rev(named, "origin/main"), tip, label) }
             }
-            try FileManager.default.createDirectory(atPath: named + "/sub", withIntermediateDirectories: true)
-            XCTAssertNotEqual(try run(named + "/sub"), 0, shell)
-            XCTAssertEqual(rev(named), before, shell)
-            // a variable the shell cannot clear stops the line: the pull would act on the other clone
-            XCTAssertNotEqual(try run(named, after: "readonly GIT_DIR; "), 0, shell)
-            XCTAssertEqual(rev(named), before, shell)
-            XCTAssertEqual(rev(other), before, shell)
-            XCTAssertEqual(try run(named), 0, shell)
-            XCTAssertEqual(rev(named), tip, shell)
-            XCTAssertEqual(rev(other), before, shell)
-            XCTAssertEqual(git(["status", "--porcelain"], in: other), "", shell)
+        }
+    }
+
+    // spec-example: local-copy-source / settings that are none of these
+    func testSettingsThatAreNoneOfTheseInARealClone() throws {
+        let clone = cloneWithLocalCommit("settings"), head = rev(clone), roots = base + "/clone-roots"
+        git(["remote", "set-url", "origin", "https://github.com/example-org/private-tools"], in: clone)
+        for (i, extra) in ["[extensions \"tools\"]\n\tworktreeConfig = true\n",
+                           "[extensions \"tools\"]\n\tpartialClone = origin\n",
+                           "[remote]\n\tpromisor = true\n",
+                           "[include \"x\"]\n\tpath = ../shared.config\n",
+                           "[includeIf]\n\tpath = ../shared.config\n"].enumerated() {
+            let dir = base + "/settings-\(i)/private-tools"
+            try FileManager.default.createDirectory(atPath: base + "/settings-\(i)", withIntermediateDirectories: true)
+            try FileManager.default.copyItem(atPath: clone, toPath: dir)
+            let config = try String(contentsOfFile: dir + "/.git/config", encoding: .utf8)
+            try (config + extra).write(toFile: dir + "/.git/config", atomically: true, encoding: .utf8)
+            try (dir + "\n").write(toFile: roots, atomically: true, encoding: .utf8)
+            let locator = LocalCopyLocator(claudeDir: nil, cloneRootsFile: roots, home: base + "/no-home", git: ProcessGitInfo())
+            XCTAssertEqual(locator.clone(ofRepo: RepoID(parsing: "example-org/private-tools")!)?.version, head, extra)
         }
     }
 

@@ -23,7 +23,10 @@ enum GitConfig {
     /// As git reads a config: bytes, not text. Each byte stands for itself (bytes outside
     /// ASCII, in a comment written in another encoding for one, do not make the file
     /// invalid); a leading UTF-8 byte order mark is skipped and CR LF read as LF.
+    /// A NUL anywhere makes it invalid: git cuts a key's name there, so `[include "path` NUL
+    /// `x"]` is `include.path` to git and a harmless name to this reader.
     static func parse(bytes input: [UInt8]) -> [Entry]? {
+        guard !input.contains(0) else { return nil }
         var bytes = input
         if bytes.starts(with: [0xEF, 0xBB, 0xBF]) { bytes.removeFirst(3) }
         var lf: [UInt8] = []

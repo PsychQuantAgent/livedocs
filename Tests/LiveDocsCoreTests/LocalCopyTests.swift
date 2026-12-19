@@ -42,7 +42,7 @@ final class LocalCopyFixture {
     init() throws {
         let raw = (NSTemporaryDirectory() as NSString).appendingPathComponent("livedocs-local-\(UUID().uuidString)")
         try FileManager.default.createDirectory(atPath: raw, withIntermediateDirectories: true)
-        base = (raw as NSString).resolvingSymlinksInPath
+        base = LocalPath.real(raw)!   // the real path, which is what a clone's `copy` reports
         claudeDir = base + "/claude"
         home = base + "/home"
         cloneRootsFile = base + "/config/livedocs/clone-roots"
@@ -697,6 +697,32 @@ final class LocalCopyTests: XCTestCase {
             XCTAssertNil(copy?.remoteNewer, label)
             XCTAssertEqual(git.calls, 0, label)
         }
+    }
+
+    // spec-example: local-copy-source / origin values
+    func testNULInGitConfig() throws {
+        let bytes = Array("[remote \"origin\"]\n\turl = https://github.com/example-org/private-tools\n[include \"path".utf8)
+            + [0] + Array("x\"]\n\tanything = ../shared.config\n".utf8)
+        XCTAssertNil(GitConfig.parse(bytes: bytes))
+        // git cuts the key's name at the NUL and reads an include
+        let file = fx.home + "/nul-case"
+        try Data(bytes).write(to: URL(fileURLWithPath: file))
+        XCTAssertEqual(try gitConfig(["config", "-f", file, "--get", "include.path"]).url, "../shared.config")
+        let dir = fx.home + "/code/private-tools/.git"
+        try FileManager.default.createDirectory(atPath: dir, withIntermediateDirectories: true)
+        try Data(bytes).write(to: URL(fileURLWithPath: dir + "/config"))
+        try fx.cloneRoots(["~/code"])
+        let git = CountingGit()
+        XCTAssertNil(fx.locator(git: git).clone(ofRepo: repo("example-org/private-tools")))
+        XCTAssertEqual(git.calls, 0)
+    }
+
+    // spec-example: local-copy-source / clone lookup cases
+    func testCopyOfACloneIsItsRealPath() throws {
+        try fx.clone(at: fx.base + "/elsewhere/private-tools", origin: "https://github.com/example-org/private-tools")
+        try FileManager.default.createSymbolicLink(atPath: fx.home + "/code", withDestinationPath: fx.base + "/elsewhere")
+        try fx.cloneRoots(["~/code"])
+        XCTAssertEqual(fx.locator().clone(ofRepo: repo("example-org/private-tools"))?.copy, fx.base + "/elsewhere/private-tools")
     }
 
     // spec-example: local-copy-source / settings that are none of these
