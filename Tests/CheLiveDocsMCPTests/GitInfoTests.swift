@@ -142,6 +142,71 @@ final class GitInfoTests: XCTestCase {
         XCTAssertEqual(ProcessGitInfo().commitsBehindUpstream(of: behind), 2)
     }
 
+    private func rev(_ dir: String, _ name: String = "HEAD") -> String {
+        git(["rev-parse", name], in: dir).trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    // spec-example: local-copy-source / what HEAD names
+    func testWhatHeadNames() {
+        let onBranch = cloneWithLocalCommit("head-branch")
+        XCTAssertEqual(ProcessGitInfo().head(of: onBranch), rev(onBranch))
+
+        let detached = cloneWithLocalCommit("head-detached")
+        let second = rev(detached), first = rev(detached, "HEAD~1")
+        git(["update-ref", "refs/tags/HEAD", second], in: detached)
+        git(["checkout", "-q", "--detach", first], in: detached)
+        XCTAssertEqual(ProcessGitInfo().head(of: detached), first)
+
+        // `HEAD^{commit}` falls back to the tag when the branch has no commit
+        let unborn = cloneWithLocalCommit("head-unborn")
+        git(["update-ref", "refs/tags/HEAD", rev(unborn)], in: unborn)
+        git(["checkout", "-q", "--orphan", "fresh"], in: unborn)
+        XCTAssertNil(ProcessGitInfo().head(of: unborn))
+    }
+
+    // spec-example: local-copy-source / update command acts on the named clone
+    func testUpdateCommandActsOnTheNamedClone() throws {
+        let packageRoot = URL(fileURLWithPath: #filePath)
+            .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+        let skill = try String(contentsOf: packageRoot.appendingPathComponent("plugins/livedocs/skills/look-up/SKILL.md"), encoding: .utf8)
+        let line = try XCTUnwrap(skill.components(separatedBy: "\n").map { $0.trimmingCharacters(in: .whitespaces) }
+            .first { $0.contains("--local-env-vars") && $0.contains("pull --ff-only") && $0.contains("'<local.copy>'") },
+            "the skill gives no update line")
+        XCTAssertEqual(line.components(separatedBy: "'<local.copy>'").count, 2, "the directory is written once: \(line)")
+        for shell in ["/bin/bash", "/bin/zsh"] {
+            let tag = (shell as NSString).lastPathComponent
+            let origin = base + "/\(tag)-origin.git", work = base + "/\(tag)-work"
+            let named = base + "/\(tag) it's named", other = base + "/\(tag)-other"
+            git(["init", "-q", "--bare", origin])
+            git(["clone", "-q", origin, work])
+            commit(work, "a.txt")
+            git(["push", "-q", "-u", "origin", "main"], in: work)
+            git(["clone", "-q", origin, named]); git(["clone", "-q", origin, other])
+            commit(work, "b.txt")
+            git(["push", "-q", "origin", "main"], in: work)
+            let before = rev(other), tip = rev(work)
+            func run(_ directory: String) throws -> Int32 {
+                let p = Process()
+                p.executableURL = URL(fileURLWithPath: shell)
+                p.arguments = ["-c", line.replacingOccurrences(of: "<local.copy>", with: directory.replacingOccurrences(of: "'", with: "'\\''"))]
+                var env = ProcessInfo.processInfo.environment
+                env["GIT_CONFIG_GLOBAL"] = "/dev/null"; env["GIT_CONFIG_NOSYSTEM"] = "1"
+                env["GIT_DIR"] = other + "/.git"; env["GIT_WORK_TREE"] = other; env["GIT_INDEX_FILE"] = other + "/.git/index"
+                p.environment = env
+                p.standardOutput = FileHandle.nullDevice; p.standardError = FileHandle.nullDevice
+                try p.run(); p.waitUntilExit()
+                return p.terminationStatus
+            }
+            try FileManager.default.createDirectory(atPath: named + "/sub", withIntermediateDirectories: true)
+            XCTAssertNotEqual(try run(named + "/sub"), 0, shell)
+            XCTAssertEqual(rev(named), before, shell)
+            XCTAssertEqual(try run(named), 0, shell)
+            XCTAssertEqual(rev(named), tip, shell)
+            XCTAssertEqual(rev(other), before, shell)
+            XCTAssertEqual(git(["status", "--porcelain"], in: other), "", shell)
+        }
+    }
+
     // spec-example: local-copy-source / no other repository
     func testNoOtherRepository() throws {
         // the outer repository's branch is two commits behind its origin, so the outer

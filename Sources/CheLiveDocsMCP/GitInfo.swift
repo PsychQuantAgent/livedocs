@@ -9,20 +9,34 @@ import LiveDocsCore
 /// no git at all for a clone whose data may not all be its own (see `LocalCopyLocator`).
 struct ProcessGitInfo: GitInfoReading {
     func head(of directory: String) -> String? {
-        // `HEAD^{commit}` with `--verify`: the commit object must exist, not only a ref naming it
-        guard let out = git(directory, ["rev-parse", "--verify", "--quiet", "HEAD^{commit}"]) else { return nil }
-        return out.isEmpty ? nil : out
+        let commit: String?
+        if let branch = git(directory, ["symbolic-ref", "-q", "HEAD"]), !branch.isEmpty {
+            // on a branch: its commit, found by the `%(HEAD)` marker. The revision `HEAD` falls
+            // back to a tag named HEAD while the branch has no commit yet
+            commit = checkedOutBranch(of: directory, "%(objectname)")
+        } else {
+            commit = git(directory, ["rev-parse", "--verify", "--quiet", "HEAD^{commit}"])   // detached
+        }
+        // the commit object must exist, not only a ref naming it
+        guard let commit, !commit.isEmpty, git(directory, ["cat-file", "-e", commit + "^{commit}"]) != nil else { return nil }
+        return commit
+    }
+
+    /// `field` (a `for-each-ref` format) of the checked-out branch, or nil when no branch is
+    /// marked as checked out. The branch's name, which need not be UTF-8, never goes back to
+    /// git as an argument.
+    private func checkedOutBranch(of directory: String, _ field: String) -> String? {
+        guard let heads = git(directory, ["for-each-ref", "--format=%(HEAD)" + field, "refs/heads/"]) else { return nil }
+        let marked = heads.split(separator: "\n").filter { $0.hasPrefix("*") }
+        return marked.count == 1 ? String(marked[0].dropFirst()) : nil
     }
 
     /// Commits the upstream has that `HEAD` lacks, as of the last fetch — only when the
     /// upstream of the checked-out branch belongs to the remote `origin` (its remote is
     /// `origin` and its ref is under `refs/remotes/origin/`); anything else is unknown (nil).
     func commitsBehindUpstream(of directory: String) -> Int? {
-        // the checked-out branch is found by `%(HEAD)`, so its name (which need not be UTF-8)
-        // never goes back to git as an argument
         guard let branch = git(directory, ["symbolic-ref", "-q", "HEAD"]), !branch.isEmpty,
-              let heads = git(directory, ["for-each-ref", "--format=%(HEAD)%(upstream:remotename)", "refs/heads/"]),
-              heads.split(separator: "\n", omittingEmptySubsequences: true).filter({ $0.hasPrefix("*") }) == ["*origin"],
+              checkedOutBranch(of: directory, "%(upstream:remotename)") == "origin",
               let upstream = git(directory, ["rev-parse", "--symbolic-full-name", "@{upstream}"]),
               upstream.hasPrefix("refs/remotes/origin/") else { return nil }
         return git(directory, ["rev-list", "--count", "HEAD..@{upstream}"]).flatMap { Int($0) }

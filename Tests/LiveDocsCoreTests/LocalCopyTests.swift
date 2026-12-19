@@ -644,9 +644,10 @@ final class LocalCopyTests: XCTestCase {
     }
 
     // spec-example: local-copy-source / clone lookup cases
-    func testScpAccountWrittenExactly() throws {
+    func testSSHOriginForms() throws {
         let target = repo("example-org/private-tools")
-        for (origin, found) in [("GIT@github.com:example-org/private-tools.git", false),
+        for (origin, found) in [("ssh://git@github.com/example-org/private-tools.git", true),
+                                ("GIT@github.com:example-org/private-tools.git", false),
                                 ("git@GitHub.com:example-org/private-tools.git", true),
                                 // only letters fold: a control byte that ORs to `.` is not a dot
                                 ("git@github\u{0E}com:example-org/private-tools.git", false)] {
@@ -695,6 +696,25 @@ final class LocalCopyTests: XCTestCase {
             XCTAssertNil(copy?.version, label)
             XCTAssertNil(copy?.remoteNewer, label)
             XCTAssertEqual(git.calls, 0, label)
+        }
+    }
+
+    // spec-example: local-copy-source / settings that are none of these
+    func testSettingsThatAreNoneOfThese() throws {
+        // each names a key git does not read as an include, a partial clone or a worktree config
+        for extra in ["[extensions \"tools\"]\n\tworktreeConfig = true\n",
+                      "[extensions \"tools\"]\n\tpartialClone = origin\n",
+                      "[remote]\n\tpromisor = true\n",
+                      "[include \"x\"]\n\tpath = ../shared.config\n",
+                      "[includeIf]\n\tpath = ../shared.config\n"] {
+            let f = try LocalCopyFixture(); defer { f.remove() }
+            try f.write(f.home + "/code/private-tools/.git/config",
+                        "[remote \"origin\"]\n\turl = https://github.com/example-org/private-tools\n" + extra)
+            try f.cloneRoots(["~/code"])
+            let git = CountingGit()
+            let copy = f.locator(git: git).copies(ofRepo: repo("example-org/private-tools")).first
+            XCTAssertEqual(copy?.version, "abc1234", extra)
+            XCTAssertGreaterThan(git.calls, 0, extra)
         }
     }
 

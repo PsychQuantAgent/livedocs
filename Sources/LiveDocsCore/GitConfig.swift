@@ -40,25 +40,28 @@ enum GitConfig {
         return urls.count == 1 ? urls[0].value : nil
     }
 
-    /// Whether the configuration includes other files (`[include]` or `[includeIf …]`),
-    /// which git follows and this reader does not.
+    /// Whether the configuration includes other files, which git follows and this reader
+    /// does not: `[include]` without a subsection, `[includeIf "…"]` with its condition.
+    /// Git follows neither `[include "x"]` nor `[includeIf]` (checked against git 2.55).
     static func hasInclude(_ entries: [Entry]) -> Bool {
-        entries.contains { $0.section == "include" || $0.section == "includeif" }
+        entries.contains { ($0.section == "include" && $0.subsection == nil)
+            || ($0.section == "includeif" && $0.subsection != nil) }
     }
 
     /// Whether `extensions.worktreeConfig` appears at all, whatever its value: when it is
     /// on, git also reads `.git/config.worktree`; any entry of it keeps git from running.
     static func hasWorktreeConfig(_ entries: [Entry]) -> Bool {
-        entries.contains { $0.section == "extensions" && $0.key == "worktreeconfig" }
+        entries.contains { $0.section == "extensions" && $0.subsection == nil && $0.key == "worktreeconfig" }
     }
 
     /// Whether the clone is a partial clone: a remote marked `promisor` (not explicitly
-    /// false) or given a `partialclonefilter`, or `extensions.partialClone` set.
+    /// false) or given a `partialclonefilter`, or `extensions.partialClone` set. The remote
+    /// keys count only under a remote's name, the extension only without a subsection.
     static func isPartialClone(_ entries: [Entry]) -> Bool {
         entries.contains { e in
-            switch (e.section, e.key) {
-            case ("extensions", "partialclone"), ("remote", "partialclonefilter"): return true
-            case ("remote", "promisor"):
+            switch (e.section, e.subsection != nil, e.key) {
+            case ("extensions", false, "partialclone"), ("remote", true, "partialclonefilter"): return true
+            case ("remote", true, "promisor"):
                 return !["false", "no", "off", "0"].contains((e.value ?? "true").lowercased())
             default: return false
             }
