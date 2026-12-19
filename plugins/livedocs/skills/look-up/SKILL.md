@@ -87,7 +87,7 @@ upgrade prompt. A bare conceptual question with no consuming project → skip th
 
     ```sh
     ( v=$(git rev-parse --local-env-vars) && [ -n "$v" ] && unset $(echo "$v") &&
-      cd '<local.copy>' && [ "$(pwd -P)" = "$PWD" ] &&
+      cd '<local.copy>' &&
       [ "$(git rev-parse --show-toplevel)" = "$PWD" ] &&
       [ "$(git rev-parse HEAD)" = '<local.version>' ] &&
       git pull --ff-only )
@@ -163,7 +163,8 @@ when reading the fetched docs:
 
 1. **URL** — token starts with `http://` or `https://` (scheme match is
    case-insensitive). A **GitHub repository page** — host `github.com`, path exactly
-   `/<owner>/<name>`, with or without `.git` or a trailing `/` — goes to
+   `/<owner>/<name>`, with or without `.git` or a trailing `/`, whatever `<name>` is (a repository
+   named `graphql` included) — goes to
    `resolve_source{repo:"<owner>/<name>"}` → `fetch_docs`, so that a private repository is
    looked for among the local copies. Any other URL: `resolve_source{docs_url}` → `fetch_docs`;
    when that gives no source, or the page cannot be read, for a URL deeper inside a GitHub

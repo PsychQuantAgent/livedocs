@@ -203,13 +203,16 @@ final class GitInfoTests: XCTestCase {
         git(["push", "-q", "origin", "main"], in: foreignWork)
         let foreignBefore = rev(foreign)
         // a git that cannot list its variables and is the real one otherwise
+        // (it fails, or it succeeds and prints nothing)
         let fakeBin = base + "/bin", realGit = ProcessRunner.resolveExecutable("git")!
-        try fm.createDirectory(atPath: fakeBin, withIntermediateDirectories: true)
-        try "#!/bin/sh\n[ \"$2\" = --local-env-vars ] && exit 1\nexec '\(realGit)' \"$@\"\n"
-            .write(toFile: fakeBin + "/git", atomically: true, encoding: .utf8)
-        try fm.setAttributes([.posixPermissions: 0o755], ofItemAtPath: fakeBin + "/git")
+        for (name, status) in [("noList", 1), ("emptyList", 0)] {
+            try fm.createDirectory(atPath: fakeBin + name, withIntermediateDirectories: true)
+            try "#!/bin/sh\n[ \"$2\" = --local-env-vars ] && exit \(status)\nexec '\(realGit)' \"$@\"\n"
+                .write(toFile: fakeBin + name + "/git", atomically: true, encoding: .utf8)
+            try fm.setAttributes([.posixPermissions: 0o755], ofItemAtPath: fakeBin + name + "/git")
+        }
 
-        enum Case: String, CaseIterable { case plain, subdirectory, link, replaced, readonly, noList, diverged }
+        enum Case: String, CaseIterable { case plain, subdirectory, link, replaced, readonly, noList, emptyList, diverged }
         for (shell, flags) in [("/bin/bash", ["-c"]), ("/bin/zsh", ["-f", "-c"])] {
             for c in Case.allCases {
                 let label = "\(shell) \(c.rawValue)", dir = base + "/" + (shell as NSString).lastPathComponent + "-" + c.rawValue
@@ -230,9 +233,9 @@ final class GitInfoTests: XCTestCase {
                     given = dir + "/link"
                     try fm.createSymbolicLink(atPath: given, withDestinationPath: named)
                 case .readonly: prefix = "readonly GIT_DIR; "
-                case .noList:
+                case .noList, .emptyList:
                     // only `GIT_DIR` is left, which the check of the work tree's top cannot see
-                    env["PATH"] = fakeBin + ":" + (env["PATH"] ?? "/usr/bin:/bin")
+                    env["PATH"] = fakeBin + c.rawValue + ":" + (env["PATH"] ?? "/usr/bin:/bin")
                     env["GIT_WORK_TREE"] = nil; env["GIT_INDEX_FILE"] = nil
                 case .diverged:
                     commit(named, "local.txt")
@@ -251,6 +254,7 @@ final class GitInfoTests: XCTestCase {
                 XCTAssertEqual(git(["status", "--porcelain"], in: named), "", label)
                 XCTAssertEqual(rev(other), before, label)
                 XCTAssertEqual(rev(other, "origin/main"), before, label)
+                XCTAssertEqual(git(["status", "--porcelain"], in: other), "", label)
                 // the fetch inside the pull stays when the pull cannot fast-forward
                 if c == .diverged { XCTAssertEqual(rev(named, "origin/main"), tip, label) }
             }
