@@ -141,8 +141,8 @@ from the copy already on your machine, without publishing anything and without y
   listed but counted, so every listed name reads back the same entry. Text is sanitized like fetched web
   content.
 - livedocs never updates a copy. When the remote is newer, the `look-up` skill asks you first and
-  runs the update only if you agree; if the update fails it says so and answers from the copy as
-  it is. A clone whose `origin` has several urls, and a plugin its marketplace lists twice, are
+  runs the update only if you agree; afterwards it looks the copy up again and answers from the
+  version that is there, also when the update reported an error. A clone whose `origin` has several urls, and a plugin its marketplace lists twice, are
   not used: which repository they hold is not certain.
 
 ## Architecture

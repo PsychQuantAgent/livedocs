@@ -82,9 +82,9 @@ upgrade prompt. A bare conceptual question with no consuming project → skip th
     answer to a has-local query.
   - For a **local copy** the "web-latest" signal is the `local` object's `remote_newer` (no web
     request is made for it): `true` → ask the user whether to update the copy (a plugin:
-    `claude plugin update <plugin>@<marketplace>`; a clone: the two commands below, as they are), run it
-    only if they confirm. For a clone, **before you ask**, read which checkout stands there and keep
-    the line it prints:
+    `claude plugin update <plugin>@<marketplace>`; a clone: the second command below); run the
+    update only if they confirm. For a clone, run this **before you ask**, to see which checkout
+    stands there, and keep the line it prints:
 
     ```sh
     ( cd '<local.copy>' && command ls -di .git )
@@ -103,19 +103,22 @@ upgrade prompt. A bare conceptual question with no consuming project → skip th
 
     It clears the git variables that would point git at another repository (`GIT_DIR`,
     `GIT_INDEX_FILE`, …), then pulls only when that folder is still the clone the user agreed to:
-    the top of its work tree, the same `.git` directory, at the version you showed them. Do not
-    shorten it to `git -C`. Replace `<git-dir-id>` with the line you kept, and `<local.copy>` and
+    the top of its work tree, the same `.git` directory, at the version you showed them. Change
+    nothing in it but the placeholders, and do not shorten it to `git -C`: replace `<git-dir-id>`
+    with the line you kept, and `<local.copy>` and
     `<local.version>` with the `local` object's values, keeping the single quotes and writing each
     `'` in the path as `'\''` — never double quotes, where `$` and backquotes would still be
     expanded.
 
-    Then, whether the command succeeded or failed, call `resolve_source{repo}` again and answer
-    from the copy, citing the version it now reports, not the one from before (when that call lists
-    no `localCopy` source because the repository answered this time, say the copy's version is
-    unknown). After a failure that version, not the error, says what happened: the same version →
-    the copy's files were not updated (what it records of the remote may have changed, since the
-    pull fetches first); another version → it was updated although the command reported an error.
-    Say which, and do not try another way to update it;
+    After an update, of a plugin or a clone, whether it succeeded or failed, call
+    `resolve_source{repo}` again and answer from the copy at the version it now reports, not the
+    one from before. If it lists the repository page (the repository answered this time), say the
+    copy's version is unknown; if it lists nothing, the copy is no longer there: say so and do not
+    answer from it. After a failure that version, not the error, says what happened: the same
+    version → the copy's files were not updated (what it records of the remote may have changed,
+    since the pull fetches first); another version → the copy is at that version now, which this
+    update may or may not have done (the command also refuses a clone whose `HEAD` moved while the
+    user was deciding). Say which, and do not try another way to update it;
     declined or `false` → answer from the copy as is;
     `null` → answer from the copy and say the remote state is unknown.
 
@@ -175,13 +178,17 @@ when reading the fetched docs:
 
 1. **URL** — token starts with `http://` or `https://` (scheme match is
    case-insensitive). A URL **inside a GitHub repository** — host `github.com`, path
-   `/<owner>/<name>`, with or without `.git`, alone or followed by `/…` (a repository named
-   `graphql` or a page ending in `/openapi.json` included) — goes to
+   `/<owner>/<name>`, alone or followed by `/…`, a final `.git` of `<name>` left out (a repository
+   named `graphql` or a page ending in `/openapi.json` included) — goes to
    `resolve_source{repo:"<owner>/<name>"}` first, never to `docs_url`: github.com's own site-wide
-   docs answer for any of its pages, so only the repository tells whether the page can be read.
-   - lists the repository page → `fetch_docs` the URL you were given;
-   - lists a local copy → `fetch_docs` the path the URL names (after `/blob/<ref>/` or
-     `/tree/<ref>/`) under the copy's address, or its `README.md` when it names none;
+   docs answer for any of its pages, so only that address tells whether the page can be read.
+   - lists the repository page → `fetch_docs` the URL you were given (GitHub's own pages, such as
+     `/features/copilot`, answer the same way);
+   - lists a local copy → `fetch_docs` the path the URL names (what follows the branch or tag in
+     `/blob/…` or `/tree/…`) under the copy's address, or its `README.md` when the URL names no
+     path; for any other page (an issue, a wiki page) say a local copy does not hold it. If the
+     URL names a branch, tag or commit, say which version the copy is at. An update is asked
+     about as under **Version reconciliation**;
    - lists nothing → say the repository can be read neither remotely nor locally; do not introspect.
 
    Any other URL: `resolve_source{docs_url}` → `fetch_docs`.

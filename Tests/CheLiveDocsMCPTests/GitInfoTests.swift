@@ -266,7 +266,7 @@ final class GitInfoTests: XCTestCase {
             try fm.setAttributes([.posixPermissions: 0o755], ofItemAtPath: fakeBin + name + "/git")
         }
 
-        enum Case: String, CaseIterable { case plain, subdirectory, link, replaced, sameCommit, readonly, noList, emptyList, diverged, submodule }
+        enum Case: String, CaseIterable { case plain, subdirectory, link, replaced, sameCommit, headMoved, readonly, noList, emptyList, diverged, submodule }
         for shell in ["/bin/bash", "/bin/zsh"] {
             for c in Case.allCases {
                 let label = "\(shell) \(c.rawValue)", dir = base + "/" + (shell as NSString).lastPathComponent + "-" + c.rawValue
@@ -281,6 +281,9 @@ final class GitInfoTests: XCTestCase {
                 switch c {
                 case .plain, .submodule: break
                 case .replaced, .sameCommit: break   // after the user was asked, below
+                case .headMoved:
+                    commit(named, "local.txt")
+                    version = rev(named)
                 case .subdirectory:
                     given = named + "/sub"
                     try fm.createDirectory(atPath: given, withIntermediateDirectories: true)
@@ -300,6 +303,7 @@ final class GitInfoTests: XCTestCase {
                 // what the skill reads before it asks; then the folder may change hands
                 let asked = try runShell(shell, ask.replacingOccurrences(of: "<local.copy>", with: quoted(named)), env)
                 XCTAssertEqual(asked.status, 0, label)
+                if c == .headMoved { git(["reset", "-q", "--hard", before], in: named) }   // it could fast-forward now
                 if c == .replaced || c == .sameCommit {
                     try fm.removeItem(atPath: named)
                     try fm.copyItem(atPath: c == .replaced ? foreign : forked, toPath: named)
@@ -311,7 +315,7 @@ final class GitInfoTests: XCTestCase {
                     .replacingOccurrences(of: "<git-dir-id>", with: asked.output.trimmingCharacters(in: .newlines))
                     .replacingOccurrences(of: "<local.version>", with: version), env)
                 XCTAssertEqual(updated.status == 0, c == .plain || c == .submodule, label)
-                XCTAssertEqual(rev(named), c == .plain ? tip : c == .submodule ? subTip : version, label)
+                XCTAssertEqual(rev(named), c == .plain ? tip : c == .submodule ? subTip : c == .headMoved ? before : version, label)
                 if c == .submodule {
                     XCTAssertEqual(try String(contentsOfFile: named + "/sub/f", encoding: .utf8), "local change", label)
                 } else {
