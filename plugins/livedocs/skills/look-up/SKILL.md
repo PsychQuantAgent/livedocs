@@ -81,46 +81,43 @@ upgrade prompt. A bare conceptual question with no consuming project → skip th
   - **Invariant**: every branch ends "answer from local". Never present web-latest as the
     answer to a has-local query.
   - For a **local copy** the "web-latest" signal is the `local` object's `remote_newer` (no web
-    request is made for it): `true` → ask the user whether to update the copy (a plugin:
-    `claude plugin update <plugin>@<marketplace>`; a clone: the second command below); run the
-    update only if they confirm. For a clone, run this **before you ask**, to see which checkout
-    stands there, and keep the line it prints:
+    request is made for it):
+    - `true` → ask the user whether to update the copy, and update it only after they confirm
+      (how: **Updating a local copy**, below);
+    - declined, or `false` → answer from the copy as it is;
+    - `null` → answer from the copy and say the remote state is unknown.
 
-    ```sh
-    ( cd '<local.copy>' && command ls -di .git )
-    ```
+**Updating a local copy.** A plugin: `claude plugin update <plugin>@<marketplace>`. A clone: the
+skill's script, and no other git command. What the user agrees to is one folder, from one commit to
+another: `local.copy`, from `local.version` to `local.remote_version`, the commit the last fetch
+brought. The script does not contact the remote; if the user wants what the remote has now, they
+fetch first.
 
-    After they confirm:
+1. Before you ask, see whether it can be done:
 
-    ```sh
-    ( v=$(git rev-parse --local-env-vars) && [ -n "$v" ] && unset $(echo "$v") &&
-      cd '<local.copy>' &&
-      [ "$(git rev-parse --show-toplevel)" = "$PWD" ] &&
-      [ "$(command ls -di .git)" = '<git-dir-id>' ] &&
-      [ "$(git rev-parse HEAD)" = '<local.version>' ] &&
-      git pull --ff-only --no-recurse-submodules )
-    ```
+   ```sh
+   bash "${CLAUDE_SKILL_DIR}/scripts/update-clone.sh" check '<local.copy>' <local.version> <local.remote_version>
+   ```
 
-    It clears the git variables that would point git at another repository (`GIT_DIR`,
-    `GIT_INDEX_FILE`, …), then pulls only when that folder is still the clone the user agreed to:
-    the top of its work tree, the same `.git` directory, at the version you showed them. Change
-    nothing in it but the placeholders, and do not shorten it to `git -C`: replace `<git-dir-id>`
-    with the line you kept, and `<local.copy>` and
-    `<local.version>` with the `local` object's values, keeping the single quotes and writing each
-    `'` in the path as `'\''` — never double quotes, where `$` and backquotes would still be
-    expanded.
+   It prints a token: keep it. When it refuses, do not offer the update; say why.
+2. Ask, naming the folder and the two commits. After they confirm:
 
-    After an update, of a plugin or a clone, whether it succeeded or failed, call
-    `resolve_source{repo}` again and answer from the copy at the version it now reports, not the
-    one from before. If it lists the repository page (the repository answered this time), say the
-    copy's version is unknown; if it lists nothing, the copy is no longer there: say so and do not
-    answer from it. After a failure that version, not the error, says what happened: the same
-    version → the copy's files were not updated (what it records of the remote may have changed,
-    since the pull fetches first); another version → the copy is at that version now, which this
-    update may or may not have done (the command also refuses a clone whose `HEAD` moved while the
-    user was deciding). Say which, and do not try another way to update it;
-    declined or `false` → answer from the copy as is;
-    `null` → answer from the copy and say the remote state is unknown.
+   ```sh
+   bash "${CLAUDE_SKILL_DIR}/scripts/update-clone.sh" update '<local.copy>' <local.version> <local.remote_version> <token>
+   ```
+
+   Exit status 0: updated. 3: refused, nothing changed. 4: git stopped partway, so the files may
+   not match the version. Say which, with the reason it prints; do not try another way.
+
+Write the folder inside single quotes, each `'` in it as `'\''` — never double quotes, where `$` and
+backquotes would still be expanded.
+
+After an update, of a plugin or a clone, failed or not, call `resolve_source{repo}` again and answer
+from the source whose `local.copy` is the copy you chose, citing the version it now reports. If the
+call lists the repository page (the repository answered this time), say the copy's version is unknown;
+if it lists only other copies, or nothing, say that the copy is no longer listed, and do not present
+another copy as the updated one. A plugin update that failed: say so, and which version the copy
+reports; claim nothing about its files.
 
 **Install is a confirmed mutation** — never install or upgrade without **explicit user
 confirmation**; if not given, nothing changes. The MCP stays **read-only** (it introspects,
@@ -184,11 +181,14 @@ when reading the fetched docs:
    docs answer for any of its pages, so only that address tells whether the page can be read.
    - lists the repository page → `fetch_docs` the URL you were given (GitHub's own pages, such as
      `/features/copilot`, answer the same way);
-   - lists a local copy → `fetch_docs` the path the URL names (what follows the branch or tag in
-     `/blob/…` or `/tree/…`) under the copy's address, or its `README.md` when the URL names no
-     path; for any other page (an issue, a wiki page) say a local copy does not hold it. If the
-     URL names a branch, tag or commit, say which version the copy is at. An update is asked
-     about as under **Version reconciliation**;
+   - lists a local copy → find the file there. The URL's path is not a path in the copy: the copy
+     may be a subfolder of the repository (an installed plugin), and a branch name may hold `/`.
+     For a `/blob/…` or `/tree/…` URL, list the copy's folders with `fetch_docs` from its root down
+     and read the one whose path ends like the URL's, with the most parts in common; name what you
+     read, and ask when none or several match equally. A URL that names no path: read the copy's
+     `README.md`. Any other page (an issue, a wiki page): say a local copy does not hold it. If the
+     URL names a branch, tag or commit, say which version the copy is at. An update is asked about
+     as under **Version reconciliation**;
    - lists nothing → say the repository can be read neither remotely nor locally; do not introspect.
 
    Any other URL: `resolve_source{docs_url}` → `fetch_docs`.

@@ -98,8 +98,8 @@ from the copy already on your machine, without publishing anything and without y
 - `resolve_source{repo:"owner/name"}` lists each local copy as a `localCopy` source. Its `local`
   object says which copy (`<plugin>@<marketplace>` or the clone folder), its version (installed
   version or `HEAD`), and the remote as of the last sync: for a plugin, the version your local
-  marketplace listing gives (as of the last marketplace update); for a clone, whether the upstream
-  branch is ahead (as of the last fetch). `remote_newer: null` means it could not be told.
+  marketplace listing gives (as of the last marketplace update); for a clone, the commit its
+  upstream named and whether that is ahead (as of the last fetch). `remote_newer: null` means it could not be told.
 - Installed plugins are found from Claude Code's own records: in `$CLAUDE_CONFIG_DIR` when it is
   an absolute path, in `~/.claude` when it is not set or is empty. Any other value (a relative
   path) means no installed plugin is found, rather than the records of another configuration.
@@ -141,8 +141,9 @@ from the copy already on your machine, without publishing anything and without y
   listed but counted, so every listed name reads back the same entry. Text is sanitized like fetched web
   content.
 - livedocs never updates a copy. When the remote is newer, the `look-up` skill asks you first and
-  runs the update only if you agree; afterwards it looks the copy up again and answers from the
-  version that is there, also when the update reported an error. A clone whose `origin` has several urls, and a plugin its marketplace lists twice, are
+  runs the update only if you agree. For a clone that is a fast-forward to the commit your last
+  fetch brought, by a script that does not contact the remote and changes nothing when it refuses;
+  afterwards the skill looks the copy up again and answers from the version that is there. A clone whose `origin` has several urls, and a plugin its marketplace lists twice, are
   not used: which repository they hold is not certain.
 
 ## Architecture

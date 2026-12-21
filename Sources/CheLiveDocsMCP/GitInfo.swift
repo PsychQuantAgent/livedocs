@@ -31,16 +31,18 @@ struct ProcessGitInfo: GitInfoReading {
         return marked.count == 1 ? String(marked[0].dropFirst()) : nil
     }
 
-    /// Commits the upstream has that `HEAD` lacks, as of the last fetch — only when the
+    /// The upstream's commit and how many commits it has that `HEAD` lacks, as of the last fetch — only when the
     /// upstream of the checked-out branch belongs to the remote `origin` (its remote is
     /// `origin` and its ref is under `refs/remotes/origin/`); anything else is unknown (nil).
-    func commitsBehindUpstream(of directory: String) -> Int? {
+    func upstream(of directory: String) -> UpstreamState? {
         guard let branch = git(directory, ["symbolic-ref", "-q", "HEAD"]), !branch.isEmpty,
               checkedOutBranch(of: directory, "%(upstream:remotename)") == "origin",
               let upstream = git(directory, ["rev-parse", "--symbolic-full-name", "@{upstream}"]),
               // by bytes: a branch name may start with a combining mark, which as text joins the `/`
-              upstream.utf8.starts(with: "refs/remotes/origin/".utf8) else { return nil }
-        return git(directory, ["rev-list", "--count", "HEAD..@{upstream}"]).flatMap { Int($0) }
+              upstream.utf8.starts(with: "refs/remotes/origin/".utf8),
+              let commit = git(directory, ["rev-parse", "--verify", "--quiet", "@{upstream}^{commit}"]),
+              let ahead = git(directory, ["rev-list", "--count", "HEAD.." + commit]).flatMap({ Int($0) }) else { return nil }
+        return UpstreamState(commit: commit, ahead: ahead)
     }
 
     /// The whole environment git gets: `PATH`, `HOME`, `TMPDIR` and the locale from this

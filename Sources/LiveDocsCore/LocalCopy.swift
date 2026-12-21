@@ -93,7 +93,8 @@ public struct LocalCopy: Sendable, Equatable {
     public let root: String
     /// The installed version, or the commit `HEAD` names.
     public let version: String?
-    /// The remote's version as of the last sync, when known.
+    /// The remote's version as of the last sync, when known: the version the marketplace
+    /// lists, or the commit a clone's upstream names (which the clone already holds).
     public let remoteVersion: String?
     /// true / false when known; nil when it cannot be determined (never "not newer").
     public let remoteNewer: Bool?
@@ -119,8 +120,21 @@ public struct LocalCopy: Sendable, Equatable {
 public protocol GitInfoReading: Sendable {
     /// The commit `HEAD` names, or nil.
     func head(of directory: String) -> String?
-    /// `git rev-list --count HEAD..@{upstream}`, or nil when it fails (no upstream).
-    func commitsBehindUpstream(of directory: String) -> Int?
+    /// The upstream of the checked-out branch as of the last fetch, or nil when it cannot be told.
+    func upstream(of directory: String) -> UpstreamState?
+}
+
+/// What a clone's upstream was at the last fetch.
+public struct UpstreamState: Equatable, Sendable {
+    /// The commit the upstream names; the clone holds it.
+    public let commit: String
+    /// How many commits it has that `HEAD` lacks.
+    public let ahead: Int
+
+    public init(commit: String, ahead: Int) {
+        self.commit = commit
+        self.ahead = ahead
+    }
 }
 
 /// Finds local copies of a repository from records already on the machine.
@@ -209,9 +223,9 @@ public struct LocalCopyLocator: LocalCopyLocating {
                 && !GitConfig.hasWorktreeConfig(config)
                 && !FileManager.default.fileExists(atPath: root + "/.git/config.worktree")
                 && !LocalPath.hasLinkUnreadableOrTooMany(root + "/.git", limit: gitEntryLimit)
-            let behind = ownData ? git.commitsBehindUpstream(of: root) : nil
+            let upstream = ownData ? git.upstream(of: root) : nil
             return LocalCopy(kind: .clone, copy: root, root: root, version: ownData ? git.head(of: root) : nil,
-                             remoteVersion: nil, remoteNewer: behind.map { $0 > 0 }, asOf: "last fetch",
+                             remoteVersion: upstream?.commit, remoteNewer: upstream.map { $0.ahead > 0 }, asOf: "last fetch",
                              address: "\(LocalCopyReader.cloneScheme)\(repo.owner)/\(repo.name)/")
         }
         return nil

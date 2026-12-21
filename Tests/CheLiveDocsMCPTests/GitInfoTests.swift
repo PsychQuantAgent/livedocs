@@ -4,41 +4,7 @@ import LiveDocsCore
 
 /// `ProcessGitInfo` against real git repositories: a bare `origin` and clones of it,
 /// built in a temporary directory with the user's git configuration switched off.
-final class GitInfoTests: XCTestCase {
-    private var base = ""
-
-    override func setUpWithError() throws {
-        let raw = (NSTemporaryDirectory() as NSString).appendingPathComponent("livedocs-git-\(UUID().uuidString)")
-        try FileManager.default.createDirectory(atPath: raw, withIntermediateDirectories: true)
-        let real = realpath(raw, nil)!   // the real path, as a clone's `copy` reports it
-        base = String(cString: real); free(real)
-        guard ProcessRunner.resolveExecutable("git") != nil else { throw XCTSkip("git is not installed") }
-    }
-
-    override func tearDown() { try? FileManager.default.removeItem(atPath: base) }
-
-    /// Run git with no global or system configuration; fail the test when it fails.
-    @discardableResult
-    private func git(_ args: [String], in dir: String? = nil, file: StaticString = #filePath, line: UInt = #line) -> String {
-        let p = Process()
-        p.executableURL = URL(fileURLWithPath: ProcessRunner.resolveExecutable("git")!)
-        p.arguments = (dir.map { ["-C", $0] } ?? []) + ["-c", "user.name=t", "-c", "user.email=t@example.com",
-                                                       "-c", "init.defaultBranch=main", "-c", "commit.gpgsign=false"] + args
-        var env = ProcessInfo.processInfo.environment
-        env["GIT_CONFIG_GLOBAL"] = "/dev/null"; env["GIT_CONFIG_NOSYSTEM"] = "1"
-        p.environment = env
-        let out = Pipe(); p.standardOutput = out; p.standardError = Pipe()
-        try? p.run(); p.waitUntilExit()
-        XCTAssertEqual(p.terminationStatus, 0, "git \(args.joined(separator: " "))", file: file, line: line)
-        return String(decoding: out.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self)
-    }
-
-    private func commit(_ dir: String, _ name: String) {
-        try? name.write(toFile: dir + "/" + name, atomically: true, encoding: .utf8)
-        git(["add", name], in: dir)
-        git(["commit", "-q", "-m", name], in: dir)
-    }
-
+final class GitInfoTests: GitTestCase {
     /// A real clone of a bare `origin` holding one commit, with a second commit made in the
     /// clone itself, so that the commit `HEAD` names is a loose object of the clone only.
     private func cloneWithLocalCommit(_ name: String) -> String {
@@ -114,7 +80,7 @@ final class GitInfoTests: XCTestCase {
         // a branch whose name ends in U+00A0, and no branch named `feature`
         git(["checkout", "-q", "-b", "feature\u{A0}"], in: behind)
         git(["branch", "-q", "--set-upstream-to=origin/main"], in: behind)
-        XCTAssertEqual(ProcessGitInfo().commitsBehindUpstream(of: behind), 2)
+        XCTAssertEqual(ProcessGitInfo().upstream(of: behind)?.ahead, 2)
     }
 
     // spec-example: local-copy-source / upstream kinds
@@ -141,11 +107,7 @@ final class GitInfoTests: XCTestCase {
         let config = try Data(contentsOf: URL(fileURLWithPath: gitDir + "/config"))
         try (config + Data(Array("[branch \"feat".utf8) + [0xFF] + Array("\"]\n\tremote = origin\n\tmerge = refs/heads/main\n".utf8)))
             .write(to: URL(fileURLWithPath: gitDir + "/config"))
-        XCTAssertEqual(ProcessGitInfo().commitsBehindUpstream(of: behind), 2)
-    }
-
-    private func rev(_ dir: String, _ name: String = "HEAD") -> String {
-        git(["rev-parse", name], in: dir).trimmingCharacters(in: .whitespacesAndNewlines)
+        XCTAssertEqual(ProcessGitInfo().upstream(of: behind)?.ahead, 2)
     }
 
     // spec-example: local-copy-source / upstream kinds
@@ -160,7 +122,7 @@ final class GitInfoTests: XCTestCase {
         commit(work, "b.txt"); commit(work, "c.txt")
         git(["push", "-q", "origin", "HEAD:refs/heads/" + name], in: work)
         git(["fetch", "-q"], in: behind)
-        XCTAssertEqual(ProcessGitInfo().commitsBehindUpstream(of: behind), 2)
+        XCTAssertEqual(ProcessGitInfo().upstream(of: behind)?.ahead, 2)
     }
 
     // spec-example: local-copy-source / what HEAD names
@@ -179,155 +141,6 @@ final class GitInfoTests: XCTestCase {
         git(["update-ref", "refs/tags/HEAD", rev(unborn)], in: unborn)
         git(["checkout", "-q", "--orphan", "fresh"], in: unborn)
         XCTAssertNil(ProcessGitInfo().head(of: unborn))
-    }
-
-    /// The fenced command of the look-up skill that holds `marker`, with each placeholder written once.
-    private func skillCommand(holding marker: String, placeholders: [String]) throws -> String {
-        let packageRoot = URL(fileURLWithPath: #filePath)
-            .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
-        let skill = try String(contentsOf: packageRoot.appendingPathComponent("plugins/livedocs/skills/look-up/SKILL.md"), encoding: .utf8)
-        let block = try XCTUnwrap(skill.components(separatedBy: "```sh\n").dropFirst()
-            .compactMap { $0.components(separatedBy: "```").first }.first { $0.contains(marker) }, "the skill gives no command with \(marker)")
-        for placeholder in placeholders {
-            XCTAssertEqual(block.components(separatedBy: "'\(placeholder)'").count, 2, "\(placeholder) is written once: \(block)")
-        }
-        return block
-    }
-
-    /// Run `script` in `shell`: its exit status and output.
-    private func runShell(_ shell: String, _ script: String, _ env: [String: String]) throws -> (status: Int32, output: String) {
-        let p = Process(), out = Pipe()
-        p.executableURL = URL(fileURLWithPath: shell)
-        p.arguments = (shell.hasSuffix("zsh") ? ["-f"] : []) + ["-c", script]   // -f: no startup file resets PATH
-        p.environment = env
-        p.standardOutput = out; p.standardError = FileHandle.nullDevice
-        try p.run()
-        let text = String(decoding: out.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self)
-        p.waitUntilExit()
-        return (p.terminationStatus, text)
-    }
-
-    // spec-example: local-copy-source / update command acts on the named clone
-    func testUpdateCommandActsOnTheNamedClone() throws {
-        let ask = try skillCommand(holding: "( cd '<local.copy>' && command ls -di .git )", placeholders: ["<local.copy>"])
-        let command = try skillCommand(holding: "--local-env-vars", placeholders: ["<local.copy>", "<git-dir-id>", "<local.version>"])
-        let fm = FileManager.default
-        // one origin and a clone one commit behind it; every case works on copies of that clone
-        let origin = base + "/origin.git", work = base + "/work", clone = base + "/clone", foreign = base + "/foreign"
-        git(["init", "-q", "--bare", origin])
-        git(["clone", "-q", origin, work])
-        commit(work, "a.txt")
-        git(["push", "-q", "-u", "origin", "main"], in: work)
-        git(["clone", "-q", origin, clone])
-        commit(work, "b.txt")
-        git(["push", "-q", "origin", "main"], in: work)
-        let before = rev(clone), tip = rev(work)
-        // another repository, also behind an origin of its own
-        let foreignOrigin = base + "/foreign.git", foreignWork = base + "/foreign-work"
-        git(["init", "-q", "--bare", foreignOrigin])
-        git(["clone", "-q", foreignOrigin, foreignWork])
-        commit(foreignWork, "x.txt")
-        git(["push", "-q", "-u", "origin", "main"], in: foreignWork)
-        git(["clone", "-q", foreignOrigin, foreign])
-        commit(foreignWork, "y.txt")
-        git(["push", "-q", "origin", "main"], in: foreignWork)
-        let foreignBefore = rev(foreign)
-        // a fork one commit ahead, and a clone of it at the commit `clone` is at
-        let fork = base + "/fork.git", forkWork = base + "/fork-work", forked = base + "/forked"
-        git(["clone", "-q", "--bare", clone, fork])
-        git(["clone", "-q", fork, forked]); git(["clone", "-q", fork, forkWork])
-        commit(forkWork, "fork.txt")
-        git(["push", "-q", "origin", "main"], in: forkWork)
-        XCTAssertEqual(rev(forked), before)
-        // a clone one commit behind, with a submodule that commit moves
-        let file = ["-c", "protocol.file.allow=always"], subOrigin = base + "/sub-origin", super_ = base + "/super.git"
-        let superWork = base + "/super-work", withSub = base + "/with-sub"
-        git(["init", "-q", subOrigin]); commit(subOrigin, "f")
-        git(["init", "-q", "--bare", super_]); git(["clone", "-q", super_, superWork])
-        git(file + ["submodule", "--quiet", "add", subOrigin, "sub"], in: superWork)
-        git(["commit", "-q", "-m", "a"], in: superWork)
-        git(["push", "-q", "-u", "origin", "main"], in: superWork)
-        git(file + ["clone", "-q", "--recurse-submodules", super_, withSub])
-        git(["config", "submodule.recurse", "true"], in: withSub)
-        try "second".write(toFile: subOrigin + "/f", atomically: true, encoding: .utf8)
-        git(["commit", "-q", "-am", "b"], in: subOrigin)
-        git(file + ["pull", "-q", "origin", "main"], in: superWork + "/sub")
-        git(["commit", "-q", "-am", "b"], in: superWork)
-        git(["push", "-q", "origin", "main"], in: superWork)
-        try "local change".write(toFile: withSub + "/sub/f", atomically: true, encoding: .utf8)
-        let subBefore = rev(withSub), subTip = rev(superWork)
-        // a git that cannot list its variables and is the real one otherwise
-        // (it fails, or it succeeds and prints nothing)
-        let fakeBin = base + "/bin", realGit = ProcessRunner.resolveExecutable("git")!
-        for (name, status) in [("noList", 1), ("emptyList", 0)] {
-            try fm.createDirectory(atPath: fakeBin + name, withIntermediateDirectories: true)
-            try "#!/bin/sh\n[ \"$2\" = --local-env-vars ] && exit \(status)\nexec '\(realGit)' \"$@\"\n"
-                .write(toFile: fakeBin + name + "/git", atomically: true, encoding: .utf8)
-            try fm.setAttributes([.posixPermissions: 0o755], ofItemAtPath: fakeBin + name + "/git")
-        }
-
-        enum Case: String, CaseIterable { case plain, subdirectory, link, replaced, sameCommit, headMoved, readonly, noList, emptyList, diverged, submodule }
-        for shell in ["/bin/bash", "/bin/zsh"] {
-            for c in Case.allCases {
-                let label = "\(shell) \(c.rawValue)", dir = base + "/" + (shell as NSString).lastPathComponent + "-" + c.rawValue
-                let named = dir + "/it's named", other = dir + "/other"
-                try fm.createDirectory(atPath: dir, withIntermediateDirectories: true)
-                try fm.copyItem(atPath: c == .submodule ? withSub : clone, toPath: named)
-                try fm.copyItem(atPath: clone, toPath: other)
-                var given = named, version = c == .submodule ? subBefore : before, prefix = ""
-                var env = ProcessInfo.processInfo.environment
-                env["GIT_CONFIG_GLOBAL"] = "/dev/null"; env["GIT_CONFIG_NOSYSTEM"] = "1"
-                env["GIT_DIR"] = other + "/.git"; env["GIT_WORK_TREE"] = other; env["GIT_INDEX_FILE"] = other + "/.git/index"
-                switch c {
-                case .plain, .submodule: break
-                case .replaced, .sameCommit: break   // after the user was asked, below
-                case .headMoved:
-                    commit(named, "local.txt")
-                    version = rev(named)
-                case .subdirectory:
-                    given = named + "/sub"
-                    try fm.createDirectory(atPath: given, withIntermediateDirectories: true)
-                case .link:
-                    given = dir + "/link"
-                    try fm.createSymbolicLink(atPath: given, withDestinationPath: named)
-                case .readonly: prefix = "readonly GIT_DIR; "
-                case .noList, .emptyList:
-                    // only `GIT_DIR` is left, which the check of the work tree's top cannot see
-                    env["PATH"] = fakeBin + c.rawValue + ":" + (env["PATH"] ?? "/usr/bin:/bin")
-                    env["GIT_WORK_TREE"] = nil; env["GIT_INDEX_FILE"] = nil
-                case .diverged:
-                    commit(named, "local.txt")
-                    version = rev(named)
-                }
-                let quoted = { (path: String) in path.replacingOccurrences(of: "'", with: "'\\''") }
-                // what the skill reads before it asks; then the folder may change hands
-                let asked = try runShell(shell, ask.replacingOccurrences(of: "<local.copy>", with: quoted(named)), env)
-                XCTAssertEqual(asked.status, 0, label)
-                if c == .headMoved { git(["reset", "-q", "--hard", before], in: named) }   // it could fast-forward now
-                if c == .replaced || c == .sameCommit {
-                    try fm.removeItem(atPath: named)
-                    try fm.copyItem(atPath: c == .replaced ? foreign : forked, toPath: named)
-                    if c == .replaced { version = foreignBefore }   // only the directory's number differs
-                }
-                let refBefore = rev(named, "origin/main")
-                let updated = try runShell(shell, prefix + command
-                    .replacingOccurrences(of: "<local.copy>", with: quoted(given))
-                    .replacingOccurrences(of: "<git-dir-id>", with: asked.output.trimmingCharacters(in: .newlines))
-                    .replacingOccurrences(of: "<local.version>", with: version), env)
-                XCTAssertEqual(updated.status == 0, c == .plain || c == .submodule, label)
-                XCTAssertEqual(rev(named), c == .plain ? tip : c == .submodule ? subTip : c == .headMoved ? before : version, label)
-                if c == .submodule {
-                    XCTAssertEqual(try String(contentsOfFile: named + "/sub/f", encoding: .utf8), "local change", label)
-                } else {
-                    XCTAssertEqual(git(["status", "--porcelain"], in: named), "", label)
-                    // the fetch inside the pull stays when the pull cannot fast-forward; nothing refused earlier fetches
-                    XCTAssertEqual(rev(named, "origin/main"), c == .plain || c == .diverged ? tip : refBefore, label)
-                }
-                XCTAssertEqual(rev(other), before, label)
-                XCTAssertEqual(rev(other, "origin/main"), before, label)
-                XCTAssertEqual(git(["status", "--porcelain"], in: other), "", label)
-            }
-        }
     }
 
     // spec-example: local-copy-source / settings that are none of these
@@ -363,11 +176,11 @@ final class GitInfoTests: XCTestCase {
         commit(work, "b.txt"); commit(work, "c.txt")
         git(["push", "-q", "origin", "main"], in: work)
         git(["fetch", "-q"], in: outer)
-        XCTAssertEqual(ProcessGitInfo().commitsBehindUpstream(of: outer), 2)
+        XCTAssertEqual(ProcessGitInfo().upstream(of: outer)?.ahead, 2)
         try FileManager.default.createDirectory(atPath: inner + "/.git", withIntermediateDirectories: true)
         let info = ProcessGitInfo()
         XCTAssertNil(info.head(of: inner))
-        XCTAssertNil(info.commitsBehindUpstream(of: inner))
+        XCTAssertNil(info.upstream(of: inner)?.ahead)
     }
 
     // spec-example: local-copy-source / inherited git variables
@@ -389,7 +202,7 @@ final class GitInfoTests: XCTestCase {
         defer { unsetenv("GIT_GRAFT_FILE"); unsetenv("GIT_SHALLOW_FILE") }
         let env = ProcessGitInfo.environment(for: behind)
         XCTAssertNil(env["GIT_GRAFT_FILE"]); XCTAssertNil(env["GIT_SHALLOW_FILE"])
-        XCTAssertEqual(ProcessGitInfo().commitsBehindUpstream(of: behind), 2)
+        XCTAssertEqual(ProcessGitInfo().upstream(of: behind)?.ahead, 2)
     }
 
     // spec-example: local-copy-source / upstream kinds
@@ -407,13 +220,14 @@ final class GitInfoTests: XCTestCase {
 
         let info = ProcessGitInfo()
         // origin/main, which the last fetch moved two commits ahead
-        XCTAssertEqual(info.commitsBehindUpstream(of: behind), 2)
+        XCTAssertEqual(info.upstream(of: behind)?.ahead, 2)
+        XCTAssertEqual(info.upstream(of: behind)?.commit, rev(behind, "origin/main"))
         // origin/main, with nothing new
-        XCTAssertEqual(info.commitsBehindUpstream(of: fresh), 0)
+        XCTAssertEqual(info.upstream(of: fresh)?.ahead, 0)
         // the local branch main as the upstream
         git(["checkout", "-q", "-b", "feature"], in: fresh)
         git(["branch", "-q", "--set-upstream-to=main"], in: fresh)
-        XCTAssertNil(info.commitsBehindUpstream(of: fresh))
+        XCTAssertNil(info.upstream(of: fresh)?.ahead)
         // a branch of the remote `other` whose fetch maps it under refs/remotes/origin/
         git(["remote", "add", "other", origin], in: fresh)
         git(["config", "remote.other.fetch", "+refs/heads/*:refs/remotes/origin/other-*"], in: fresh)
@@ -423,10 +237,10 @@ final class GitInfoTests: XCTestCase {
         git(["config", "branch.viaother.merge", "refs/heads/main"], in: fresh)
         XCTAssertEqual(git(["rev-parse", "--symbolic-full-name", "@{upstream}"], in: fresh)
             .trimmingCharacters(in: .whitespacesAndNewlines), "refs/remotes/origin/other-main")
-        XCTAssertNil(info.commitsBehindUpstream(of: fresh))
+        XCTAssertNil(info.upstream(of: fresh)?.ahead)
         // no upstream
         git(["checkout", "-q", "-b", "lonely"], in: fresh)
-        XCTAssertNil(info.commitsBehindUpstream(of: fresh))
+        XCTAssertNil(info.upstream(of: fresh)?.ahead)
         // the version is the commit HEAD names
         XCTAssertEqual(info.head(of: behind), git(["rev-parse", "HEAD"], in: behind).trimmingCharacters(in: .whitespacesAndNewlines))
     }

@@ -6,7 +6,7 @@ struct FakeGit: GitInfoReading {
     var head: String? = "abc1234"
     var behind: Int? = 0
     func head(of directory: String) -> String? { head }
-    func commitsBehindUpstream(of directory: String) -> Int? { behind }
+    func upstream(of directory: String) -> UpstreamState? { behind.map { UpstreamState(commit: "def5678", ahead: $0) } }
 }
 
 /// A git reader that counts how often it is asked; it answers nothing.
@@ -16,7 +16,7 @@ final class CountingGit: GitInfoReading, @unchecked Sendable {
     var calls: Int { lock.lock(); defer { lock.unlock() }; return _calls }
     private func count() { lock.lock(); _calls += 1; lock.unlock() }
     func head(of directory: String) -> String? { count(); return "abc1234" }
-    func commitsBehindUpstream(of directory: String) -> Int? { count(); return 0 }
+    func upstream(of directory: String) -> UpstreamState? { count(); return UpstreamState(commit: "abc1234", ahead: 0) }
 }
 
 /// A locator that finds nothing and counts every lookup.
@@ -810,6 +810,7 @@ final class LocalCopyTests: XCTestCase {
             XCTAssertEqual(copy?.kind, .clone)
             XCTAssertEqual(copy?.version, "abc1234")
             XCTAssertEqual(copy?.remoteNewer, expected, "behind \(String(describing: behind))")
+            XCTAssertEqual(copy?.remoteVersion, behind == nil ? nil : "def5678")
             XCTAssertEqual(copy?.asOf, "last fetch")
             XCTAssertEqual(copy?.address, "local+clone://example-org/private-tools/")
         }

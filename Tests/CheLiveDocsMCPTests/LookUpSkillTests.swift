@@ -30,10 +30,29 @@ final class LookUpSkillTests: XCTestCase {
                                   "named `graphql`",
                                   "`resolve_source{repo:\"<owner>/<name>\"}`",
                                   "lists the repository page → `fetch_docs` the URL you were given",
-                                  "lists a local copy → `fetch_docs` the path the URL names",
+                                  "lists a local copy → find the file there",
                                   "lists nothing → say the repository can be read neither remotely nor locally",
                                   "Any other URL: `resolve_source{docs_url}`",
-                                  "Route to `introspect{kind:\"openapi\"|\"graphql\"}` instead only when"], in: rule)
+                                  "Route to `introspect{kind:\"openapi\"|\"graphql\"}` instead only when",
+                                  "`/graphql` → graphql; `/openapi.json`, `/openapi.yaml`, `/swagger.json`, `/swagger.yaml` → openapi",
+                                  "`{\"sources\":[]}` (`/graphql` paths → graphql, everything else → openapi"], in: rule)
         XCTAssertEqual(routes, routes.sorted(), "the routes of the URL rule are not in the spec's order")
+    }
+
+    // spec-example: local-copy-source / local copy rules in the skill
+    func testLocalCopyRulesAreStatedInOrder() throws {
+        let text = try skill().split(whereSeparator: \.isWhitespace).joined(separator: " ")
+        let rules = try offsets(["**private repository docs**",
+                                 "`resolve_source{repo:\"owner/name\"}`",
+                                 "the response lists `localCopy` sources",
+                                 "a `localCopy` source makes no `latest_version` call",
+                                 "`true` → ask the user whether to update the copy, and update it only after they confirm",
+                                 "declined, or `false` → answer from the copy as it is",
+                                 "`null` → answer from the copy and say the remote state is unknown",
+                                 "update-clone.sh\" check '<local.copy>' <local.version> <local.remote_version>",
+                                 "2. Ask, naming the folder and the two commits. After they confirm:",
+                                 "update-clone.sh\" update '<local.copy>' <local.version> <local.remote_version> <token>",
+                                 "call `resolve_source{repo}` again"], in: text)
+        XCTAssertEqual(rules, rules.sorted(), "the rules are not in the spec's order")
     }
 }
