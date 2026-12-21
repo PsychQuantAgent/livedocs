@@ -38,7 +38,8 @@ struct ProcessGitInfo: GitInfoReading {
         guard let branch = git(directory, ["symbolic-ref", "-q", "HEAD"]), !branch.isEmpty,
               checkedOutBranch(of: directory, "%(upstream:remotename)") == "origin",
               let upstream = git(directory, ["rev-parse", "--symbolic-full-name", "@{upstream}"]),
-              upstream.hasPrefix("refs/remotes/origin/") else { return nil }
+              // by bytes: a branch name may start with a combining mark, which as text joins the `/`
+              upstream.utf8.starts(with: "refs/remotes/origin/".utf8) else { return nil }
         return git(directory, ["rev-list", "--count", "HEAD..@{upstream}"]).flatMap { Int($0) }
     }
 

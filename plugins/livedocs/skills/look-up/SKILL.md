@@ -82,28 +82,40 @@ upgrade prompt. A bare conceptual question with no consuming project → skip th
     answer to a has-local query.
   - For a **local copy** the "web-latest" signal is the `local` object's `remote_newer` (no web
     request is made for it): `true` → ask the user whether to update the copy (a plugin:
-    `claude plugin update <plugin>@<marketplace>`; a clone: the command below, as it is), run it
-    only if they confirm:
+    `claude plugin update <plugin>@<marketplace>`; a clone: the two commands below, as they are), run it
+    only if they confirm. For a clone, **before you ask**, read which checkout stands there and keep
+    the line it prints:
+
+    ```sh
+    ( cd '<local.copy>' && command ls -di .git )
+    ```
+
+    After they confirm:
 
     ```sh
     ( v=$(git rev-parse --local-env-vars) && [ -n "$v" ] && unset $(echo "$v") &&
       cd '<local.copy>' &&
       [ "$(git rev-parse --show-toplevel)" = "$PWD" ] &&
+      [ "$(command ls -di .git)" = '<git-dir-id>' ] &&
       [ "$(git rev-parse HEAD)" = '<local.version>' ] &&
-      git pull --ff-only )
+      git pull --ff-only --no-recurse-submodules )
     ```
 
     It clears the git variables that would point git at another repository (`GIT_DIR`,
     `GIT_INDEX_FILE`, …), then pulls only when that folder is still the clone the user agreed to:
-    the same real path, the top of its work tree, at the version you showed them. Do not shorten
-    it to `git -C`. Replace `<local.copy>` and `<local.version>` with the `local` object's values,
-    keeping the single quotes and writing each `'` in the path as `'\''` — never double quotes,
-    where `$` and backquotes would still be expanded. Then call `resolve_source{repo}` again and answer from the updated copy, citing the version it now
-    reports (not the one from before the update; when that call lists no `localCopy` source
-    because the repository answered this time, say the copy's version is unknown). If the command fails (a diverged clone makes
-    `pull --ff-only` refuse; a folder that is no longer the clone the user agreed to is refused
-    before it), say the copy's files were not updated — not that nothing changed, since the pull
-    may have fetched — call `resolve_source{repo}` again for its version, and answer from the copy as it is — do not try another way to update it;
+    the top of its work tree, the same `.git` directory, at the version you showed them. Do not
+    shorten it to `git -C`. Replace `<git-dir-id>` with the line you kept, and `<local.copy>` and
+    `<local.version>` with the `local` object's values, keeping the single quotes and writing each
+    `'` in the path as `'\''` — never double quotes, where `$` and backquotes would still be
+    expanded.
+
+    Then, whether the command succeeded or failed, call `resolve_source{repo}` again and answer
+    from the copy, citing the version it now reports, not the one from before (when that call lists
+    no `localCopy` source because the repository answered this time, say the copy's version is
+    unknown). After a failure that version, not the error, says what happened: the same version →
+    the copy's files were not updated (what it records of the remote may have changed, since the
+    pull fetches first); another version → it was updated although the command reported an error.
+    Say which, and do not try another way to update it;
     declined or `false` → answer from the copy as is;
     `null` → answer from the copy and say the remote state is unknown.
 
@@ -162,14 +174,17 @@ separate classification); any remaining tokens are a **topic filter** applied
 when reading the fetched docs:
 
 1. **URL** — token starts with `http://` or `https://` (scheme match is
-   case-insensitive). A **GitHub repository page** — host `github.com`, path exactly
-   `/<owner>/<name>`, with or without `.git` or a trailing `/`, whatever `<name>` is (a repository
-   named `graphql` included) — goes to
-   `resolve_source{repo:"<owner>/<name>"}` → `fetch_docs`, so that a private repository is
-   looked for among the local copies. Any other URL: `resolve_source{docs_url}` → `fetch_docs`;
-   when that gives no source, or the page cannot be read, for a URL deeper inside a GitHub
-   repository (`https://github.com/<owner>/<name>/…`), call
-   `resolve_source{repo:"<owner>/<name>"}` before any introspection.
+   case-insensitive). A URL **inside a GitHub repository** — host `github.com`, path
+   `/<owner>/<name>`, with or without `.git`, alone or followed by `/…` (a repository named
+   `graphql` or a page ending in `/openapi.json` included) — goes to
+   `resolve_source{repo:"<owner>/<name>"}` first, never to `docs_url`: github.com's own site-wide
+   docs answer for any of its pages, so only the repository tells whether the page can be read.
+   - lists the repository page → `fetch_docs` the URL you were given;
+   - lists a local copy → `fetch_docs` the path the URL names (after `/blob/<ref>/` or
+     `/tree/<ref>/`) under the copy's address, or its `README.md` when it names none;
+   - lists nothing → say the repository can be read neither remotely nor locally; do not introspect.
+
+   Any other URL: `resolve_source{docs_url}` → `fetch_docs`.
    Route to `introspect{kind:"openapi"|"graphql"}` instead only when the path is
    a named API schema/endpoint (case-insensitive: `/graphql` → graphql;
    `/openapi.json`, `/openapi.yaml`, `/swagger.json`, `/swagger.yaml` → openapi),
