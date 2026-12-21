@@ -99,7 +99,9 @@ from the copy already on your machine, without publishing anything and without y
   object says which copy (`<plugin>@<marketplace>` or the clone folder), its version (installed
   version or `HEAD`), and the remote as of the last sync: for a plugin, the version your local
   marketplace listing gives (as of the last marketplace update); for a clone, the commit its
-  upstream named and whether that is ahead (as of the last fetch). `remote_newer: null` means it could not be told.
+  upstream named and whether that is ahead (as of the last fetch). `remote_newer: null` means it could
+  not be told. `repository_folder` is the folder of the repository that the copy's root is (`""`: all
+  of it, `null`: unknown).
 - Installed plugins are found from Claude Code's own records: in `$CLAUDE_CONFIG_DIR` when it is
   an absolute path, in `~/.claude` when it is not set or is empty. Any other value (a relative
   path) means no installed plugin is found, rather than the records of another configuration.
@@ -122,8 +124,8 @@ from the copy already on your machine, without publishing anything and without y
   (or contains it) is never used. `origin` is read as git reads its config, and only
   `https://`, `ssh://` and `git@github.com:` URLs on `github.com` match. Without that file no
   clone is looked for.
-- git is run on a clone only to read `HEAD` and how far `origin`'s tracking branch is ahead,
-  pointed at that clone's own `.git` (never a repository above it), with an environment of only
+- To look a clone up, the MCP server runs git only to read `HEAD`, the commit `origin`'s tracking
+  branch names and how far that is ahead, pointed at that clone's own `.git` (never a repository above it), with an environment of only
   `PATH`, `HOME`, `TMPDIR` and the locale, without your global or system git config and without
   fetching anything. git is not run at all for a clone whose data may come from elsewhere — a
   partial clone, a config with `include` or a worktree config, alternates, `commondir`, or any
@@ -140,10 +142,15 @@ from the copy already on your machine, without publishing anything and without y
   (a control character, a line separator, or anything the text sanitizing would change) is not
   listed but counted, so every listed name reads back the same entry. Text is sanitized like fetched web
   content.
-- livedocs never updates a copy. When the remote is newer, the `look-up` skill asks you first and
-  runs the update only if you agree. For a clone that is a fast-forward to the commit your last
-  fetch brought, by a script that does not contact the remote and changes nothing when it refuses;
-  afterwards the skill looks the copy up again and answers from the version that is there. A clone whose `origin` has several urls, and a plugin its marketplace lists twice, are
+- The MCP server never updates a copy. When the remote is newer, the `look-up` skill asks you first
+  and runs the update only if you agree; afterwards it looks the copy up again and answers from the
+  version that is there. For a clone the skill runs its own script: a fast-forward to the commit your
+  last fetch brought, without fetching. It runs nothing the clone holds (no hook file, and a clone
+  whose `.git/config` sets anything beyond a short list of plain settings is refused), but your own
+  git configuration applies, its hooks and filters such as Git LFS included. When it refuses, the
+  clone's branch, commit and files are as they were; when git fails partway, the skill says that the
+  files may not match the version.
+- A clone whose `origin` has several urls, and a plugin its marketplace lists twice, are
   not used: which repository they hold is not certain.
 
 ## Architecture

@@ -102,9 +102,12 @@ public struct LocalCopy: Sendable, Equatable {
     public let asOf: String
     /// The address `fetch_docs` takes for the copy's root.
     public let address: String
+    /// The folder of the repository that the copy's root is: "" for the whole repository,
+    /// nil when the records do not say.
+    public let repositoryFolder: String?
 
     public init(kind: Kind, copy: String, root: String, version: String?, remoteVersion: String?,
-                remoteNewer: Bool?, asOf: String, address: String) {
+                remoteNewer: Bool?, asOf: String, address: String, repositoryFolder: String?) {
         self.kind = kind
         self.copy = copy
         self.root = root
@@ -113,6 +116,7 @@ public struct LocalCopy: Sendable, Equatable {
         self.remoteNewer = remoteNewer
         self.asOf = asOf
         self.address = address
+        self.repositoryFolder = repositoryFolder
     }
 }
 
@@ -226,7 +230,7 @@ public struct LocalCopyLocator: LocalCopyLocating {
             let upstream = ownData ? git.upstream(of: root) : nil
             return LocalCopy(kind: .clone, copy: root, root: root, version: ownData ? git.head(of: root) : nil,
                              remoteVersion: upstream?.commit, remoteNewer: upstream.map { $0.ahead > 0 }, asOf: "last fetch",
-                             address: "\(LocalCopyReader.cloneScheme)\(repo.owner)/\(repo.name)/")
+                             address: "\(LocalCopyReader.cloneScheme)\(repo.owner)/\(repo.name)/", repositoryFolder: "")
         }
         return nil
     }
@@ -277,16 +281,16 @@ public struct LocalCopyLocator: LocalCopyLocating {
             }()
             let copy = LocalCopy(kind: .plugin, copy: key, root: root, version: version, remoteVersion: remote,
                                  remoteNewer: newer, asOf: "last marketplace update",
-                                 address: "\(LocalCopyReader.pluginScheme)\(key)/")
+                                 address: "\(LocalCopyReader.pluginScheme)\(key)/", repositoryFolder: listing.folder)
             out.append(Installed(key: key, repo: repo, copy: copy))
         }
         return out
     }
 
-    /// The marketplace's own listing of a plugin: the repository the plugin comes from
-    /// and the version the marketplace gives for it.
+    /// The marketplace's own listing of a plugin: the repository the plugin comes from, the
+    /// folder of it that the plugin is, and the version the marketplace gives for it.
     private func marketplaceEntry(plugin: String, marketplace: String,
-                                  known: [String: Any]) -> (repo: RepoID?, version: String?)? {
+                                  known: [String: Any]) -> (repo: RepoID?, folder: String?, version: String?)? {
         guard let market = known[marketplace] as? [String: Any],
               let location = market["installLocation"] as? String,
               let manifest = LocalPath.json(location + "/.claude-plugin/marketplace.json") as? [String: Any],
@@ -295,14 +299,30 @@ public struct LocalCopyLocator: LocalCopyLocating {
               case let named = plugins.filter({ ($0["name"] as? String) == plugin }), named.count == 1,
               let entry = named.first else { return nil }
         let marketRepo = repoOf(source: market["source"], urlKinds: ["git"])
-        let repo: RepoID?
+        let repo: RepoID?, folder: String?
         if let rel = entry["source"] as? String {
             // only `.` and `./…` are paths inside the marketplace's repository
             repo = (rel == "." || rel.utf8.starts(with: "./".utf8)) ? marketRepo : nil   // by bytes
+            // with either of these set, the path does not start at the repository's top
+            let moved = (market["source"] as? [String: Any])?["path"] != nil
+                || (manifest["metadata"] as? [String: Any])?["pluginRoot"] != nil
+            folder = moved ? nil : Self.repositoryFolder(rel)
         } else {
             repo = repoOf(source: entry["source"], urlKinds: ["url", "git-subdir"])
+            let source = entry["source"] as? [String: Any], path = source?["path"]
+            folder = (source?["source"] as? String) == "git-subdir" ? (path as? String).flatMap(Self.repositoryFolder)
+                : path == nil ? "" : nil
         }
-        return (repo, entry["version"] as? String)
+        return (repo, folder, entry["version"] as? String)
+    }
+
+    /// A path from a repository's top, without `./` and slashes around it; nil when it leaves
+    /// the repository or cannot be shown as written.
+    private static func repositoryFolder(_ path: String) -> String? {
+        let parts = path.unicodeScalars.split(separator: "/").map { String($0) }.filter { $0 != "." }
+        let folder = parts.joined(separator: "/")
+        guard !path.utf8.starts(with: "/".utf8), !parts.contains(".."), LocalPath.showsAsWritten(folder) else { return nil }
+        return folder
     }
 
     /// A source object's repository: `{"source": "github", "repo": "o/n"}`, or a source
@@ -435,6 +455,13 @@ enum LocalPath {
 
     /// Byte-for-byte equality of two paths.
     static func same(_ a: String, _ b: String) -> Bool { a.utf8.elementsEqual(b.utf8) }
+
+    /// Whether a name reads the same in the output: no control character or line separator,
+    /// and nothing the text sanitizing would change.
+    static func showsAsWritten(_ name: String) -> Bool {
+        !name.unicodeScalars.contains { $0.value < 0x20 || $0.value == 0x7F || $0.value == 0x2028 || $0.value == 0x2029 }
+            && TextSanitize.forModel(name) == name
+    }
 
     /// The part of `path` after `root` (which `path` is inside), by bytes.
     static func relative(_ path: String, root: String) -> String {
@@ -615,10 +642,7 @@ public enum LocalCopyReader {
             let all = try listing(of: fd, address: address, readEntry: readEntry)
             // a name holding a control character would read as two lines, or hide the notes below
             // only names that read back the same entry: none the sanitization would change
-            let names = all.filter { name in
-                !name.unicodeScalars.contains { $0.value < 0x20 || $0.value == 0x7F || $0.value == 0x2028 || $0.value == 0x2029 }
-                    && TextSanitize.forModel(name) == name
-            }
+            let names = all.filter(LocalPath.showsAsWritten)
             let hidden = all.count - names.count
             var lines = Array(names.prefix(maxListing))
             if names.count > maxListing { lines.append("(\(names.count - maxListing) more entries not listed)") }

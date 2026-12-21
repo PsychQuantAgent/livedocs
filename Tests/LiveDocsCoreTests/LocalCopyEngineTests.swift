@@ -50,7 +50,7 @@ private final class RecordingLocator: LocalCopyLocating, @unchecked Sendable {
 private let pluginCopy = LocalCopy(kind: .plugin, copy: "docs-plugin@example-market", root: "/nonexistent/root",
                                    version: "0.3.0", remoteVersion: "0.3.0", remoteNewer: false,
                                    asOf: "last marketplace update",
-                                   address: "local+plugin://docs-plugin@example-market/")
+                                   address: "local+plugin://docs-plugin@example-market/", repositoryFolder: "")
 
 final class LocalCopyEngineTests: XCTestCase {
 

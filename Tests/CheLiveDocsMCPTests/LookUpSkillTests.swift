@@ -39,6 +39,21 @@ final class LookUpSkillTests: XCTestCase {
         XCTAssertEqual(routes, routes.sorted(), "the routes of the URL rule are not in the spec's order")
     }
 
+    // spec-example: explicit-doc-lookup / finding a page of a repository in a local copy
+    func testFindingAPageInALocalCopyIsStated() throws {
+        let text = try skill().split(whereSeparator: \.isWhitespace).joined(separator: " ")
+        let rules = try offsets(["lists a local copy → find the file there",
+                                 "after `/blob/`, `/tree/`, `/raw/` or `/blame/`",
+                                 "Take one part as the name, take `local.repository_folder` off the front of the path",
+                                 "When the path is not under that folder, or the copy has no such file or folder, take one part more as the name",
+                                 "none found → say that the copy does not hold the page",
+                                 "`repository_folder` is `null` → say so and ask which file of the copy is meant",
+                                 "A URL that names no path (the repository itself, or `/tree/` and one part) → the copy's `README.md`",
+                                 "Any other page (an issue, a wiki page) → say that a local copy does not hold it",
+                                 "Name the file you read"], in: text)
+        XCTAssertEqual(rules, rules.sorted(), "the rules are not in the spec's order")
+    }
+
     // spec-example: local-copy-source / local copy rules in the skill
     func testLocalCopyRulesAreStatedInOrder() throws {
         let text = try skill().split(whereSeparator: \.isWhitespace).joined(separator: " ")
@@ -47,6 +62,7 @@ final class LookUpSkillTests: XCTestCase {
                                  "the response lists `localCopy` sources",
                                  "a `localCopy` source makes no `latest_version` call",
                                  "`true` → ask the user whether to update the copy, and update it only after they confirm",
+                                 "when `check` refuses, do not ask: say why",
                                  "declined, or `false` → answer from the copy as it is",
                                  "`null` → answer from the copy and say the remote state is unknown",
                                  "update-clone.sh\" check '<local.copy>' <local.version> <local.remote_version>",

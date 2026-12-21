@@ -8,9 +8,10 @@
 
 ## Proposed Solution
 
-- 使用者同意的是「這個資料夾從 commit X 到 commit Y」：`resolve_source` 對 clone 回報 Y（上次 fetch 時 upstream 的 commit，已在 clone 裡），skill 附的腳本只做這個快轉，不連網、不讀 upstream、不執行 hook、不動子模組，拒絕時什麼都不動。
+- 使用者同意的是「這個資料夾從 commit X 到 commit Y」：`resolve_source` 對 clone 回報 Y（上次 fetch 時 upstream 的 commit，已在 clone 裡），skill 附的腳本只做這個快轉：不 fetch、不讀 upstream、不執行 clone 裡的任何東西、不動子模組、不覆寫不屬於 X 的檔案；拒絕時分支、commit 與檔案都和原來一樣。
+- clone 自己的 `.git/config` 用封閉的允許清單判斷；使用者自己的 git 設定照常生效，文字照實寫。
 - 更新後只認 `local.copy` 相同的那一份。
-- GitHub 網址的路徑只用來在副本裡找檔案，不直接當成副本裡的路徑。
+- 來源多回報 `repository_folder`，GitHub 網址對應到副本裡的檔案時照它算。
 - 規格寫明共用的 HTTP client 不保存 cookie 是不帶 `repo` 時唯一的差異。
 - skill 的文字測試補上 API schema 的對應與本機副本的規則。
 

@@ -799,6 +799,40 @@ final class LocalCopyTests: XCTestCase {
         }
     }
 
+    // spec-example: local-copy-source / where a copy sits in its repository
+    func testWhereACopySitsInItsRepository() throws {
+        let url = #""url": "https://github.com/example-org/private-tools.git""#
+        let rows: [(source: String, market: [String: String], metadata: String, folder: String?)] = [
+            (#"".""#, [:], "", ""), (#""./""#, [:], "", ""),
+            (#""./plugin""#, [:], "", "plugin"), (#""./plugin/""#, [:], "", "plugin"),
+            (#""./plugins/docs""#, [:], "", "plugins/docs"),
+            (#""./a/../b""#, [:], "", nil), (#""./a\nb""#, [:], "", nil),
+            (#"{"source": "github", "repo": "example-org/private-tools"}"#, [:], "", ""),
+            (#"{"source": "url", \#(url)}"#, [:], "", ""),
+            (#"{"source": "github", "repo": "example-org/private-tools", "path": "x"}"#, [:], "", nil),
+            (#"{"source": "git-subdir", \#(url), "path": "plugin"}"#, [:], "", "plugin"),
+            (#"{"source": "git-subdir", \#(url)}"#, [:], "", nil),
+            (#""./plugin""#, ["path": "lists/marketplace.json"], "", nil),
+            (#""./plugin""#, [:], #""metadata": {"pluginRoot": "./plugins"}, "#, nil),
+        ]
+        for row in rows {
+            let f = try LocalCopyFixture(); defer { f.remove() }
+            try f.marketplace("example-market", repo: "example-org/private-tools", plugins: [("docs-plugin", row.source, nil)])
+            let plugins = f.claudeDir + "/plugins", location = plugins + "/marketplaces/example-market"
+            let source = ["source": "github", "repo": "example-org/private-tools"].merging(row.market) { $1 }
+            try f.write(plugins + "/known_marketplaces.json", String(decoding: try JSONSerialization.data(withJSONObject:
+                ["example-market": ["source": source, "installLocation": location]]), as: UTF8.self))
+            try f.write(location + "/.claude-plugin/marketplace.json",
+                        #"{"name": "example-market", \#(row.metadata)"plugins": [{"name": "docs-plugin", "source": \#(row.source)}]}"#)
+            try f.install("docs-plugin", "example-market", version: "0.3.0")
+            let copy = try XCTUnwrap(f.locator().copies(ofRepo: repo("example-org/private-tools")).first, row.source)
+            XCTAssertEqual(copy.repositoryFolder, row.folder, "\(row.source) \(row.market) \(row.metadata)")
+        }
+        try fx.clone(at: fx.home + "/code/private-tools", origin: "https://github.com/example-org/private-tools")
+        try fx.cloneRoots(["~/code"])
+        XCTAssertEqual(fx.locator().copies(ofRepo: repo("example-org/private-tools")).first?.repositoryFolder, "")
+    }
+
     // spec-example: local-copy-source / clone upstream comparison
     func testCloneUpstreamComparison() throws {
         try fx.clone(at: fx.home + "/code/private-tools", origin: "https://github.com/example-org/private-tools")

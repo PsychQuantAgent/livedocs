@@ -60,7 +60,7 @@ final class CheLiveDocsMCPServer {
         return [
             Tool(
                 name: "resolve_source",
-                description: "Discover the best PRIMARY documentation source(s) for a library, freshest+highest-fidelity first. Tries llms.txt → package registry → repo. Returns ranked JSON {kind,url,fidelity,freshness,version}. Pass fetch_top:true to ALSO get the top result's raw content in the same call (one round-trip instead of resolve→fetch_docs; on a fetch miss the ranked list still returns — descend it with fetch_docs). Empty result means no primary source found — fall back to context7/web and label it low-fidelity. Provide library (+ecosystem) and/or an explicit docs_url, or repo:\"owner/name\" for a GitHub repository: when its page cannot be read anonymously (e.g. a private plugin), the LOCAL copies of that exact repo are listed instead as kind=localCopy (installed Claude Code plugin first, else a git clone under the folders in $XDG_CONFIG_HOME/livedocs/clone-roots), each with a `local` object {copy, version, remote_version, remote_newer, as_of} giving the remote as of the last sync (remote_newer null = cannot tell). Read-only, no credentials.",
+                description: "Discover the best PRIMARY documentation source(s) for a library, freshest+highest-fidelity first. Tries llms.txt → package registry → repo. Returns ranked JSON {kind,url,fidelity,freshness,version}. Pass fetch_top:true to ALSO get the top result's raw content in the same call (one round-trip instead of resolve→fetch_docs; on a fetch miss the ranked list still returns — descend it with fetch_docs). Empty result means no primary source found — fall back to context7/web and label it low-fidelity. Provide library (+ecosystem) and/or an explicit docs_url, or repo:\"owner/name\" for a GitHub repository: when its page cannot be read anonymously (e.g. a private plugin), the LOCAL copies of that exact repo are listed instead as kind=localCopy (installed Claude Code plugin first, else a git clone under the folders in $XDG_CONFIG_HOME/livedocs/clone-roots), each with a `local` object {copy, version, remote_version, remote_newer, as_of, repository_folder} giving the remote as of the last sync (remote_newer null = cannot tell) and the folder of the repository that the copy's root is (\"\" = the whole repository, null = unknown). Read-only, no credentials.",
                 inputSchema: .object([
                     "type": .string("object"),
                     "properties": .object([
@@ -274,6 +274,7 @@ final class CheLiveDocsMCPServer {
                     "remote_version": local.remoteVersion.map { $0 as Any } ?? NSNull(),
                     "remote_newer": local.remoteNewer.map { $0 as Any } ?? NSNull(),
                     "as_of": local.asOf,
+                    "repository_folder": local.repositoryFolder.map { $0 as Any } ?? NSNull(),
                 ] as [String: Any]
             }
             return entry

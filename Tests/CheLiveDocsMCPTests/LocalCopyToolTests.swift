@@ -86,7 +86,7 @@ final class LocalCopyToolTests: XCTestCase {
         let root = try XCTUnwrap(realpath(raw, nil).map { p -> String in defer { free(p) }; return String(cString: p) })
         let copy = LocalCopy(kind: .plugin, copy: "docs-plugin@example-market", root: root, version: "0.3.0",
                              remoteVersion: nil, remoteNewer: nil, asOf: "last marketplace update",
-                             address: "local+plugin://docs-plugin@example-market/")
+                             address: "local+plugin://docs-plugin@example-market/", repositoryFolder: "")
         let locator = FixedLocator(copy: copy)
         let http = CountingHTTP()
         let tool = CheLiveDocsMCPServer(engine: DiscoveryEngine(http: http, localCopies: locator), localCopies: locator)
@@ -177,10 +177,11 @@ final class LocalCopyToolTests: XCTestCase {
     func testLocalObjectOnlyOnLocalCopySources() throws {
         let copy = LocalCopy(kind: .plugin, copy: "docs-plugin@example-market", root: "/nonexistent/root",
                              version: "0.3.0", remoteVersion: "0.4.0", remoteNewer: true,
-                             asOf: "last marketplace update", address: "local+plugin://docs-plugin@example-market/")
+                             asOf: "last marketplace update", address: "local+plugin://docs-plugin@example-market/",
+                             repositoryFolder: "plugin")
         let unknown = LocalCopy(kind: .clone, copy: "/nonexistent/clone", root: "/nonexistent/clone",
                                 version: "abc1234", remoteVersion: nil, remoteNewer: nil,
-                                asOf: "last fetch", address: "local+clone://example-org/private-tools/")
+                                asOf: "last fetch", address: "local+clone://example-org/private-tools/", repositoryFolder: nil)
         let sources = [
             DiscoverySource(kind: .localCopy, url: copy.address, fidelity: .high, freshness: .unknown, local: copy),
             DiscoverySource(kind: .localCopy, url: unknown.address, fidelity: .high, freshness: .unknown, local: unknown),
@@ -197,10 +198,12 @@ final class LocalCopyToolTests: XCTestCase {
         XCTAssertEqual(local["remote_version"] as? String, "0.4.0")
         XCTAssertEqual(local["remote_newer"] as? Bool, true)
         XCTAssertEqual(local["as_of"] as? String, "last marketplace update")
+        XCTAssertEqual(local["repository_folder"] as? String, "plugin")
 
         let unknownLocal = try XCTUnwrap(list[1]["local"] as? [String: Any])
         XCTAssertTrue(unknownLocal["remote_newer"] is NSNull)
         XCTAssertTrue(unknownLocal["remote_version"] is NSNull)
+        XCTAssertTrue(unknownLocal["repository_folder"] is NSNull)
 
         XCTAssertNil(list[2]["local"])
     }
