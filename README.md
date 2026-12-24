@@ -201,7 +201,7 @@ python3 evals/look-up/compare_context7.py --check-staleness  # exit 1 if the sna
 
 See [`evals/look-up/README.md`](evals/look-up/README.md) for the design of both, and
 the [Testing wiki page](https://github.com/PsychQuantAgent/livedocs/wiki/Testing) for the full
-suite breakdown (225 tests: 153 Swift + 72 Python).
+suite breakdown (307 tests: 235 Swift + 72 Python).
 
 Status: shipped (v0.8.0; engine features below shipped v0.7.0, the skill's `look-up` rename +
 explicit invocation landed in v0.8.0). 9-ecosystem registry resolution, version pinning (npm/pypi/crates/go/rubygems), OpenAPI/GraphQL/CLI +
