@@ -35,10 +35,11 @@ public struct RepoID: Sendable, Equatable, CustomStringConvertible {
         var rest: Substring
         // `git@` written exactly so; only the host compares case-insensitively (by bytes: the
         // prefix is ASCII, so dropping its byte count leaves the rest as written)
-        let scp = Array("git@".utf8), host = Array("github.com:".utf8), b = Array(s.utf8)
-        if b.starts(with: scp), b.count >= scp.count + host.count,
-           zip(b[scp.count..<(scp.count + host.count)], host).allSatisfy({ ($0 >= 0x41 && $0 <= 0x5A ? $0 + 0x20 : $0) == $1 }) {
-            rest = Substring(String(decoding: b[(scp.count + host.count)...], as: UTF8.self))
+        let scp: [UInt8] = Array("git@".utf8), host: [UInt8] = Array("github.com:".utf8), b: [UInt8] = Array(s.utf8)
+        func lowercased(_ byte: UInt8) -> UInt8 { byte >= 0x41 && byte <= 0x5A ? byte + 0x20 : byte }
+        let start = scp.count + host.count
+        if b.starts(with: scp), b.count >= start, b[scp.count..<start].map(lowercased) == host {
+            rest = Substring(String(decoding: b[start...], as: UTF8.self))
         } else if let scheme = s.range(of: "://") {
             guard ["https", "ssh"].contains(s[..<scheme.lowerBound].lowercased()) else { return nil }
             var after = s[scheme.upperBound...]
