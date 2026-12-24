@@ -37,12 +37,17 @@ public struct DiscoveryRequest: Sendable {
     /// cran are latest-only. The llms.txt / repo URLs are structurally latest and
     /// are labeled as such when a pin is requested.
     public var version: String?
+    /// A GitHub repository whose documentation is wanted. When its page cannot be read
+    /// anonymously, the engine lists local copies of it instead (issue #64).
+    public var repo: RepoID?
 
-    public init(library: String? = nil, ecosystem: Ecosystem? = nil, docsURL: String? = nil, version: String? = nil) {
+    public init(library: String? = nil, ecosystem: Ecosystem? = nil, docsURL: String? = nil, version: String? = nil,
+                repo: RepoID? = nil) {
         self.library = library
         self.ecosystem = ecosystem
         self.docsURL = docsURL
         self.version = version
+        self.repo = repo
     }
 }
 
@@ -53,8 +58,14 @@ public struct DiscoveryRequest: Sendable {
 /// the MCP server reaches for only when this returns nothing.
 public struct DiscoveryEngine: Sendable {
     private let http: HTTPClient
+    private let localCopies: LocalCopyLocating?
 
-    public init(http: HTTPClient) { self.http = http }
+    /// `localCopies` is consulted only for a request that names a `repo` whose page
+    /// cannot be read; nil means no local lookup at all.
+    public init(http: HTTPClient, localCopies: LocalCopyLocating? = nil) {
+        self.http = http
+        self.localCopies = localCopies
+    }
 
     /// Resolve a ranked list of primary sources. Never throws: a dead network
     /// path drops that source rather than failing the whole resolve, so the
@@ -65,6 +76,12 @@ public struct DiscoveryEngine: Sendable {
         var version: String?
 
         if let docs = req.docsURL, !docs.isEmpty { docsHosts.append(docs) }
+
+        // Named-repo leg (#64): read the repository page anonymously; when it cannot be
+        // read (a private repo answers 404), list the local copies of that exact repo.
+        if let repo = req.repo {
+            sources.append(contentsOf: await repoSources(repo))
+        }
 
         // Registry leg: deterministic, and the strongest "latest version" signal.
         if let lib = req.library, !lib.isEmpty,
@@ -127,6 +144,21 @@ public struct DiscoveryEngine: Sendable {
         }
 
         return sources.rankedBestFirst()
+    }
+
+    /// The repository page when it can be read anonymously; otherwise one `localCopy`
+    /// source per local copy of that repository. Never consults the locator when the
+    /// page answers 2xx.
+    private func repoSources(_ repo: RepoID) async -> [DiscoverySource] {
+        let page = "https://github.com/\(repo.owner)/\(repo.name)"
+        if let res = try? await http.get(page), (200..<300).contains(res.status) {
+            return [DiscoverySource(kind: .repoReadme, url: page, fidelity: .high, freshness: .live, title: "Repository")]
+        }
+        guard let localCopies else { return [] }
+        return localCopies.copies(ofRepo: repo).map { copy in
+            DiscoverySource(kind: .localCopy, url: copy.address, fidelity: .high, freshness: .unknown,
+                            title: LocalCopySummary.title(copy), version: copy.version, local: copy)
+        }
     }
 
     /// Fetch a source's raw bytes as text (the high-fidelity path). Throws on a

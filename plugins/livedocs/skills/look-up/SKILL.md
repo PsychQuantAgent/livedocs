@@ -21,7 +21,9 @@ for what's being asked?**
   **Decision flow** and answer from web-latest. **No version reconciliation, no upgrade
   prompt** — you don't "install" web docs, and you make **no** `introspect`/installed call.
 - **has-local** — the answer depends on an installed artifact: an installed package's
-  API/behavior, an installed CLI's flags, or the **effective language runtime** version. → go to
+  API/behavior, an installed CLI's flags, the **effective language runtime** version, or the
+  **documentation of a GitHub repository the web cannot read** (a private plugin's references —
+  its copy is already on this machine). → go to
   **Version reconciliation**: **detect** (eager, cached, silent) anchors the answer to the local
   version; **offer** an upgrade only when it's relevant. A bare conceptual query with no
   consuming project falls through to web-latest.
@@ -57,8 +59,19 @@ upgrade prompt. A bare conceptual question with no consuming project → skip th
    returns **not resolved** rather than a guessed version. Anchor stdlib/syntax/API answers to
    the effective version — a project pinned to Python 3.11 gets 3.11 answers, not 3.13.
 
+4. **private repository docs** (e.g. "what do this private plugin's references say"):
+   `resolve_source{repo:"owner/name"}`. When the repository's page cannot be read anonymously
+   the response lists `localCopy` sources — installed plugins first, else a clone under the user's
+   `clone-roots` file. Read files with `fetch_docs{url:"local+plugin://<plugin>@<marketplace>/<path>"}`
+   (or `local+clone://owner/name/<path>`); the copy's root URL lists its entries. The `local`
+   object gives the copy, its version and the remote **as of the last sync** — `remote_newer` is
+   `true`, `false`, or `null` (cannot tell: say so, don't call the copy current). No network
+   access to the copy and no credentials are used.
+
 **Latest, then defer to local:**
 - `latest_version{library, ecosystem}` → web-latest (for a runtime, the language's latest release).
+  **Not for a local copy**: a `localCopy` source makes no `latest_version` call; its `local`
+  object's `remote_newer` is the only sign of a newer version.
 - Compare — the local version is **always the answer**; web only gates the upgrade:
   - local **==** latest → answer from local.
   - web newer, user **declines** → answer from local.
@@ -67,6 +80,50 @@ upgrade prompt. A bare conceptual question with no consuming project → skip th
     answer from the now-updated local.
   - **Invariant**: every branch ends "answer from local". Never present web-latest as the
     answer to a has-local query.
+  - For a **local copy** the "web-latest" signal is the `local` object's `remote_newer` (no web
+    request is made for it):
+    - `true` → ask the user whether to update the copy, and update it only after they confirm
+      — always ask, also when the difference seems not to matter
+      (how: **Updating a local copy**, below; for a clone, when `check` refuses, do not ask: say
+      why, and answer from the copy as it is);
+    - declined, or `false` → answer from the copy as it is;
+    - `null` → answer from the copy and say the remote state is unknown.
+
+**Updating a local copy.** A plugin: `claude plugin update <plugin>@<marketplace>`. A clone: the
+skill's script, and no other git command. What the user agrees to is one folder, from one commit to
+another: `local.copy`, from `local.version` to `local.remote_version`, the commit the last fetch
+brought. The script does not fetch; if the user wants what the remote has now, they fetch first.
+
+1. Before you ask, see whether the script would do it:
+
+   ```sh
+   bash "${CLAUDE_SKILL_DIR}/scripts/update-clone.sh" check '<local.copy>' <local.version> <local.remote_version>
+   ```
+
+   Exit status 0: it printed a token; keep it. 3: it refused; say why, and do not ask. It refuses,
+   among others, a clone with changes that are not committed: only the user can put those aside.
+   Any other status: the check could not be made; say so, and do not ask.
+2. Ask, naming the folder and the two commits. After they confirm:
+
+   ```sh
+   bash "${CLAUDE_SKILL_DIR}/scripts/update-clone.sh" update '<local.copy>' <local.version> <local.remote_version> <token>
+   ```
+
+   Exit status 0: updated. 3: refused, nothing was changed. 4: git began and did not finish, so the
+   files may not match the version. Say which, with the reason it prints; do not try another way.
+   A filter such as Git LFS may download files, so give this command a long time limit. If it was
+   stopped, or ended with any other status, say what you say after 4, and do not run it again: a
+   second run would call its own half-done work changes that are not committed.
+
+Write the folder inside single quotes, each `'` in it as `'\''` — never double quotes, where `$` and
+backquotes would still be expanded.
+
+After an update, of a plugin or a clone, failed or not, call `resolve_source{repo}` again and answer
+from the source whose `local.copy` is the copy you chose, citing the version it now reports. If the
+call lists the repository page (the repository answered this time), say the copy's version is unknown;
+if it lists only other copies, or nothing, say that the copy is no longer listed, and do not present
+another copy as the updated one. A plugin update that failed: say so, and which version the copy
+reports; claim nothing about its files.
 
 **Install is a confirmed mutation** — never install or upgrade without **explicit user
 confirmation**; if not given, nothing changes. The MCP stays **read-only** (it introspects,
@@ -92,6 +149,7 @@ never installs).
    | how to use / configure / general docs | `resolve_source{..., fetch_top:true}` — ranked list + the top result's raw content in ONE call. On a `top_content` miss (note in the response), descend the list with `fetch_docs` |
    | exact API surface — endpoints, request/response shape | `introspect` (kind=openapi or graphql) |
    | a CLI's flags / subcommands / installed version | `introspect` (kind=cli, target = bare command) |
+   | the docs of a GitHub repository the web cannot read (a private plugin's references) | `resolve_source{repo:"owner/name"}`, then `fetch_docs` on the `localCopy` url (see **Version reconciliation**, local source 4) |
 
 3. **One call, not two**: `resolve_source{fetch_top:true}` returns the ranked
    sources `{kind,url,fidelity,freshness,version}` AND the top result's verbatim
@@ -122,7 +180,27 @@ separate classification); any remaining tokens are a **topic filter** applied
 when reading the fetched docs:
 
 1. **URL** — token starts with `http://` or `https://` (scheme match is
-   case-insensitive). Default route: `resolve_source{docs_url}` → `fetch_docs`.
+   case-insensitive). A URL **inside a GitHub repository** — host `github.com`, path
+   `/<owner>/<name>`, alone or followed by `/…`, a final `.git` of `<name>` left out (a repository
+   named `graphql` or a page ending in `/openapi.json` included) — goes to
+   `resolve_source{repo:"<owner>/<name>"}` first, never to `docs_url`: github.com's own site-wide
+   docs answer for any of its pages, so only that address tells whether the page can be read.
+   - lists the repository page → `fetch_docs` the URL you were given (GitHub's own pages, such as
+     `/features/copilot`, answer the same way);
+   - lists a local copy → find the file there. In the URL (without its query and fragment,
+     percent-decoded), after `/blob/`, `/tree/`, `/raw/` or `/blame/`, come the name of a branch, tag or commit (it may hold `/`) and a path in the
+     repository; the copy's root is the folder `local.repository_folder` of that repository (`""`:
+     all of it). Take one part as the name, take `local.repository_folder` off the front of the
+     path, and `fetch_docs` what is left. When the path is not under that folder, or the copy has no
+     such file or folder, take one part more as the name, and so on while a path is left, and
+     then say which name and path you assumed; none found → say that the copy does not hold the page. `repository_folder` is `null` → say so and ask which
+     file of the copy is meant. A URL that names no path (the repository itself, or `/tree/` and one
+     part) → the copy's `README.md`. Any other page (an issue, a wiki page) → say that a local copy
+     does not hold it. Name the file you read. If the URL names a branch, tag or commit, say
+     which version the copy is at. An update is asked about as under **Version reconciliation**;
+   - lists nothing → say the repository can be read neither remotely nor locally; do not introspect.
+
+   Any other URL: `resolve_source{docs_url}` → `fetch_docs`.
    Route to `introspect{kind:"openapi"|"graphql"}` instead only when the path is
    a named API schema/endpoint (case-insensitive: `/graphql` → graphql;
    `/openapi.json`, `/openapi.yaml`, `/swagger.json`, `/swagger.yaml` → openapi),

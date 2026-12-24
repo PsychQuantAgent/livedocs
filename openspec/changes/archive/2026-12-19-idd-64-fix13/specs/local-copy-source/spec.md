@@ -1,0 +1,361 @@
+## MODIFIED Requirements
+
+### Requirement: Clones are found only under roots the user listed
+
+When no installed plugin of the repository is found, the system SHALL look for git clones of it only under the directories listed in the clone-roots file: `$XDG_CONFIG_HOME/livedocs/clone-roots`, or `~/.config/livedocs/clone-roots` when `XDG_CONFIG_HOME` is not set or is not an absolute path. The file SHALL hold one directory per line — a line ends at a line feed (U+000A), a carriage return right before it is dropped, and every other character, U+2028 LINE SEPARATOR included, belongs to the line — used as written (spaces and tabs are part of the name, nothing is trimmed); lines that are empty or hold only spaces and tabs, lines starting with `#`, and lines holding a NUL character (which a system call would cut short) SHALL be ignored, the last before any file-system call; a leading `~/` (the bytes `~` and `/`) SHALL be expanded to the home directory (a line that is only `~` is not expanded), and whether a line starts with `#` or `/` SHALL be judged by its first byte; a line that is not an absolute path after expansion SHALL be ignored. A listed directory SHALL count as a clone when it contains a `.git` entry that is a directory and not a symbolic link; otherwise each of its direct subdirectories, including those whose names start with `.`, SHALL count when it contains such a `.git` directory and its real path, compared byte for byte, is a direct child of the listed directory's real path, so that a symbolic link inside a listed directory never leads to a clone elsewhere; no deeper directory SHALL be searched. A clone whose `.git/config` is a symbolic link, is not a regular file, or holds more than 1,000,000 bytes SHALL NOT be used. The `origin` remote SHALL be read from `.git/config` as bytes, so that bytes outside ASCII (a comment written in another encoding, for one) do not make the file invalid, following git's configuration syntax: a carriage return that is not followed by a line feed counted as a blank at the start of a line, between a section name and its quoted subsection, and in a value, but not after a key, where only spaces and tabs are blanks (other control characters, a form feed included, are not blanks), section names and keys compared case-insensitively, a section name holding a dot before a quoted subsection split as git splits it (the part before the first dot is the section; the rest of the name, lowercased, then a dot and the quoted subsection, is the subsection, so that `[remote.x "origin"]` is the remote `x.origin`), a key followed only by the end of its line or by `=` (anything else after it, a comment included, makes the file invalid), the subsection name `origin` exactly (a quoted subsection is followed directly by `]`, as git requires), blanks at the start of a value skipped (also after a continued line), quoted values unquoted, the escapes `\"`, `\\`, `\n`, `\t` and `\b` (a backspace character) applied, a line ending in `\` continued, comments after `#` or `;` outside quotes ignored, and a UTF-8 byte order mark at the start of the file ignored. A clone whose `origin` has more than one `url` SHALL NOT be used: git fetches from the first, so which repository the clone holds is not certain. A clone SHALL match when that url names the host `github.com` (compared case-insensitively) in one of three forms — `https://` or `ssh://` with optional user information made only of letters, digits and `-._~!$&'()*+,;=:%`, and an optional port made of digits only, or `git@github.com:` — followed by `<owner>/<name>` with or without `.git` and nothing after it (a trailing `/` does not match), and `<owner>/<name>` equals the looked-up repository compared case-insensitively; any other scheme or host SHALL NOT match. When the clone-roots file does not exist, or its path holds a NUL character, the system SHALL NOT look for clones anywhere. A clone whose real path is the home directory or contains it SHALL NOT be used, so that listing the home directory never makes the whole home readable; when the home directory's path holds a NUL character, or the home directory exists but its real path cannot be told, no clone SHALL be used, and the home directory's path SHALL NOT be passed to any file-system call while it holds a NUL character. When several clones match, the first SHALL be taken in file order, then in the order of the subdirectories' names compared byte for byte as UTF-8 (not as Unicode text, under which two spellings of one name compare equal). The root of a clone SHALL be the real path validated when the clone was found, its `.git/config` SHALL be read through that real path, and a clone whose path no longer resolves to that real path after the read SHALL NOT be used. A directory that another local process replaces while a call is running is outside what this requirement guards.
+
+#### Scenario: Without a clone-roots file no clone is found
+
+- **WHEN** the clone-roots file does not exist and a clone of the repository is in some directory
+- **THEN** no clone is listed
+
+##### Example: clone lookup cases
+
+| Clone-roots file | Directory layout | Found clone |
+| --- | --- | --- |
+| absent | `<home>/code/private-tools` is a clone of `example-org/private-tools` | none |
+| `~/code` | `<home>/code/private-tools` is a clone of `example-org/private-tools` | `<home>/code/private-tools` |
+| `~/code/private-tools` | that directory is the clone itself | `<home>/code/private-tools` |
+| `~/code` | the clone is at `<home>/code/group/private-tools` (two levels down) | none |
+| `relative/dir` | a clone at `relative/dir/private-tools`, relative to the working directory | none |
+| `# ~/code` | a clone under `<home>/code` | none |
+| `~/code` | the clone's origin is `git@github.com:Example-Org/private-tools.git` | `<home>/code/private-tools` |
+| `~/code` | the clone's origin is `https://gitlab.com/example-org/private-tools.git` | none |
+| `~` | the home directory itself is a clone of `example-org/private-tools` | none |
+| `~` | the home directory is not a clone; `<home>/private-tools` is | none |
+| `~/` followed by U+0301 and `code` | `<home>/` + U+0301 + `code/private-tools` is a clone | that clone |
+| `<home>` written as an absolute path | the home directory itself is a clone | none |
+| `# roots` and `~/code`, each line ending in CR and LF | `<home>/code/private-tools` is a clone | `<home>/code/private-tools` |
+| `~/code` followed by U+2028 and `x` | `<home>/code/private-tools` and `<home>/code` + U+2028 + `x/private-tools` are both clones | the second |
+| `~/code` | the clone's origin is `https://us er@github.com/example-org/private-tools` (a space in the user information) | none |
+| `~/code` | the clone's origin is `https://user:token@github.com:443/example-org/private-tools.git` | `<home>/code/private-tools` |
+| `~/code` | `<home>/code/.private-tools` is a clone (its name starts with `.`) | `<home>/code/.private-tools` |
+| `~/code` | `<home>/code/link` is a symbolic link to a clone at `<home>/elsewhere/private-tools` | none |
+| `~/code` | `<home>/code/private-tools/.git` is a symbolic link to a `.git` directory | none |
+| `~/code` | the clone's config writes `[Remote "origin"]` and a quoted url with a trailing comment | `<home>/code/private-tools` |
+| `~/code` | the clone's origin is `git://github.com/example-org/private-tools.git` | none |
+| `~/code` | the clone's origin is `https://github.com/example-org/private-tools/` (a trailing `/`) | none |
+| `~/code` | the clone's origin is `https://github.com.example.net/example-org/private-tools` | none |
+| `~/code` | the clone's origin is `https://github.com:x/example-org/private-tools` (a port that is not digits) | none |
+| `~/code` | the clone's `.git/config` is a symbolic link to a config file inside the clone | none |
+| `~/code` | the clone's `.git/config` holds more than 1,000,000 bytes | none |
+| `~/code` | the clone's `.git/config` is a directory, not a regular file | none |
+| `~/code` followed by a NUL character and `/elsewhere` | `<home>/code/private-tools` is a clone | none |
+| `~/code/private-tools` followed by a NUL character and `/elsewhere` | that directory is a clone | none |
+| `~/code ` (with a trailing space) | `<home>/code /private-tools` and `<home>/code/private-tools` are both clones | `<home>/code /private-tools` |
+
+##### Example: origin values
+
+| `url` line in `[remote "origin"]` | Found clone |
+| --- | --- |
+| `url = "https://github.com/example-org/private-tools.git" # main remote` | yes |
+| `url = https://github.com/example-org/private-\` continued on the next line by `tools` | yes |
+| `url = https://github.com/example-org/private-toolsx\b` (the value ends in a backspace character) | no |
+| `url = https://github.com/example-org/private-tools`, in a file that starts with a UTF-8 byte order mark | yes |
+| `url = https://github.com/example-org/other-tools` and then `url = https://github.com/example-org/private-tools` | no |
+| `url = " https://github.com/example-org/private-tools"` (a space inside the quotes) | no |
+| `url = \` continued on the next line by an indented `https://github.com/example-org/private-tools` | yes |
+| `url = https://github.com/example-org/private-tools` under the header `[remote "origin" ]` (a blank after the closing quote) | no |
+| `url = https://github.com/example-org/private-tools` under the header `[remote"origin"]` (no blank before the quote) | no |
+| a valid origin section after a `[core ]` header (a blank before `]`) | no |
+| a valid origin section, and in `[core]` a key followed directly by a comment (`bare # note`) | no |
+| a valid origin section, and a comment holding the byte `0xE9` (an `é` in Latin-1, not valid UTF-8) | yes |
+| `url = https://github.com/example-org/private-tools` under the header `[remote`, a carriage return, `"origin"]` | yes |
+| `url = https://github.com/example-org/private-tools` followed by a form feed | no |
+
+##### Example: clone order
+
+| Clone-roots file | Matching clones | Found clone |
+| --- | --- | --- |
+| `~/b` then `~/a` | `<home>/a/private-tools` and `<home>/b/private-tools` | `<home>/b/private-tools` |
+| `~/code` | `<home>/code/zeta` and `<home>/code/alpha` | `<home>/code/alpha` |
+| `~/code` | `<home>/code/äa` (`ä` precomposed, U+00E4) and `<home>/code/a`, U+0308, `x` | `<home>/code/a`, U+0308, `x` |
+
+##### Example: escapes in origin
+
+- **GIVEN** a `.git/config` whose origin line is `url = https://github.com/example-org/private-toolsx\b`
+- **WHEN** it is read
+- **THEN** the origin url is `https://github.com/example-org/private-toolsx` followed by U+0008 BACKSPACE
+
+#### Scenario: An installed plugin is preferred to a clone
+
+- **WHEN** both an installed plugin and a clone of the repository exist
+- **THEN** only the installed plugin is listed
+
+##### Example: plugin before clone
+
+- **GIVEN** an installed plugin `docs-plugin@example-market` and a listed clone, both of `example-org/private-tools`
+- **WHEN** the repository's local copies are looked up
+- **THEN** the result is the installed plugin only
+
+##### Example: clone-roots location
+
+| Environment | clone-roots file |
+| --- | --- |
+| `HOME=/h`, `XDG_CONFIG_HOME=/x` | `/x/livedocs/clone-roots` |
+| `HOME=/h`, no `XDG_CONFIG_HOME` | `/h/.config/livedocs/clone-roots` |
+| `HOME=/h`, `XDG_CONFIG_HOME=relative` | `/h/.config/livedocs/clone-roots` |
+
+##### Example: blanks as git reads them
+
+| Bytes after `[remote "origin"]` and a line feed | Url read |
+| --- | --- |
+| a tab, `url = https://github.com/example-org/private-tools`, a carriage return, a space, a line feed | `https://github.com/example-org/private-tools` |
+| a carriage return, a tab, `url = https://github.com/example-org/private-tools`, a line feed | `https://github.com/example-org/private-tools` |
+| a tab, `url =`, a carriage return, `https://github.com/example-org/private-tools`, a line feed | `https://github.com/example-org/private-tools` |
+| a tab, `url = https://github.com/example-org/private-tools`, a form feed, a line feed | `https://github.com/example-org/private-tools` followed by a form feed |
+| a tab, `url`, a carriage return, `= https://github.com/example-org/private-tools`, a line feed | none: the file is invalid |
+
+For each row, `git config -f <file> --get remote.origin.url` reads the same url, or refuses the file where none is read.
+
+##### Example: keys as git names them
+
+| Header before the line `url = u` | Key read |
+| --- | --- |
+| `[remote "origin"]` | `remote.origin.url` |
+| `[remote.x "origin"]` | `remote.x.origin.url` |
+| `[Remote.X "Origin"]` | `remote.x.Origin.url` |
+| `[remote.Origin]` | `remote.origin.url` |
+| `[remote.a.B]` | `remote.a.b.url` |
+
+For each row, `git config -f <file> --name-only --list` names the same key.
+
+##### Example: home that cannot be placed
+
+- **GIVEN** a locator whose home directory path holds a NUL character, and a clone-roots file listing, by absolute path, a directory that holds a clone of `example-org/private-tools`
+- **WHEN** a clone of `example-org/private-tools` is looked up
+- **THEN** no clone is found
+
+### Requirement: A local-copy source states which copy it is and the remote as of the last sync
+
+A `localCopy` source SHALL report, beside the fields every source has, which copy it is and its version, and the remote's state as of the last sync, determined from local data only and without network access. For an installed plugin: the copy is `<plugin>@<marketplace>`, its version is the installed version, the remote version is the version the marketplace's local plugin list gives for that plugin, and the remote is newer when that version is greater when compared as dot-separated numbers of any size (each part by its value, leading zeros ignored, with no upper limit). For a clone: the copy is the clone directory, its version is the commit `HEAD` names when that commit exists in the clone (otherwise the version is unknown), and the remote is newer when the upstream of the checked-out branch belongs to the remote `origin` (its remote is `origin` and its ref is under `refs/remotes/origin/`) and `git rev-list --count HEAD..@{upstream}` reports more than zero. What git prints SHALL be taken as written, with only the line feed git ends its output with dropped, so that a branch whose name ends in a character Unicode counts as a blank (U+00A0, for one) is still found. Git SHALL be run only on data of the clone itself: with the clone's own `.git` directory named explicitly so that no other repository is found, without fetching missing objects, without replacement objects (`refs/replace/`), without the user's global or system git configuration, and with an environment holding only `PATH`, `HOME`, `TMPDIR`, the locale variables and the git variables this capability sets, so that no inherited git variable reaches it. Git SHALL NOT be run at all for a partial clone (a clone whose configuration sets `promisor` or `partialclonefilter` on a remote, or names `extensions.partialClone`), for a clone whose configuration contains an `include` or `includeIf` section, for a clone whose object store lists alternates (`.git/objects/info/alternates` or `.git/objects/info/http-alternates`), for a clone whose `.git` holds a `commondir` file (which points git at another repository's data), for a clone whose configuration has an `extensions.worktreeConfig` entry with any value, false included, or whose `.git` holds `config.worktree`, or for a clone whose `.git` contains a symbolic link anywhere, an entry that cannot be read or whose kind cannot be told, or more than 100,000 entries; the version and remote state of such a clone are unknown. When the remote state cannot be determined (no marketplace version, no upstream, an upstream that is not a remote-tracking branch of `origin`, a partial clone, a clone with an `include`, alternates, `commondir`, a worktree config or a symbolic link inside `.git`, a `.git` that is not a repository, a version that is not dot-separated numbers), the source SHALL report it as unknown rather than as not newer. The `fidelity` of a `localCopy` source SHALL be `high`.
+
+#### Scenario: An installed plugin behind its marketplace
+
+- **WHEN** the installed version is older than the marketplace's listed version
+- **THEN** the source reports the remote as newer and names both versions
+
+##### Example: plugin version comparison
+
+| Installed version | Marketplace version | Remote newer |
+| --- | --- | --- |
+| `0.3.0` | `0.3.0` | no |
+| `0.3.0` | `0.4.0` | yes |
+| `0.10.0` | `0.9.0` | no |
+| `0.3.0` | absent | unknown |
+| `0.3.0` | `latest` | unknown |
+| `1.99999999999999999999.0` | `1.100000000000000000000.0` | yes |
+| `0.010.0` | `0.10.0` | no |
+
+##### Example: clone upstream comparison
+
+| `git rev-list --count HEAD..@{upstream}` | Remote newer |
+| --- | --- |
+| `0` | no |
+| `3` | yes |
+| fails (no upstream) | unknown |
+
+##### Example: upstream kinds
+
+| Upstream of the checked-out branch in a real clone | Remote newer |
+| --- | --- |
+| `origin/main`, which the last fetch moved two commits ahead | yes |
+| `origin/main`, with nothing new | no |
+| the local branch `main` | unknown |
+| a branch of the remote `other` whose fetch maps it under `refs/remotes/origin/` | unknown |
+| `origin/main`, two commits ahead, for the checked-out branch `feature` followed by U+00A0 (no branch is named `feature`) | yes |
+| none | unknown |
+
+##### Example: partial clone
+
+- **GIVEN** a listed clone of `example-org/private-tools` whose `.git/config` sets `promisor = true` on `[remote "origin"]`
+- **WHEN** its local copies are looked up
+- **THEN** the clone is found with version unknown and remote state unknown, and no git command is run
+
+##### Example: data outside the clone
+
+| The listed clone of `example-org/private-tools` | Version and remote state | git run |
+| --- | --- | --- |
+| its `.git/config` has `[include]` with `path = ../shared.config` | unknown | no |
+| its `.git/config` has `[includeIf "gitdir:~/"]` with `path = ../shared.config` | unknown | no |
+| `.git/objects/info/alternates` exists | unknown | no |
+| `.git/commondir` exists | unknown | no |
+| its `.git/config` has an empty `[include]` section | unknown | no |
+| its `.git/config` sets `worktreeConfig = true` in `[extensions]` | unknown | no |
+| its `.git/config` sets `worktreeConfig = false` in `[extensions]` | unknown | no |
+| `.git/objects` is a symbolic link to another object store | unknown | no |
+| `.git/config.worktree` exists, without `worktreeConfig` set | unknown | no |
+| `.git` holds more entries than the limit (100,000) | unknown | no |
+| its `.git/config` sets only `partialclonefilter = blob:none` on `[remote "origin"]` | unknown | no |
+| `.git/objects/info/http-alternates` exists | unknown | no |
+| a file in `.git` cannot be read by the user running the server | unknown | no |
+| its `.git/config` also sets `promisor = true` under `[remote.x "origin"]` (a remote named `x.origin`) | unknown | no |
+| its `.git/config` sets only `partialClone = origin` in `[extensions]` | unknown | no |
+
+##### Example: no other repository
+
+- **GIVEN** a git repository with a commit, and inside it a directory whose `.git` is an empty directory
+- **WHEN** the commit `HEAD` names and the upstream count are read for that inner directory
+- **THEN** both are unknown, not the outer repository's (whose branch is two commits behind its `origin`)
+
+##### Example: inherited git variables
+
+- **GIVEN** a real clone two commits behind `origin/main`, and `GIT_SHALLOW_FILE` and `GIT_GRAFT_FILE` set in the MCP server's environment
+- **WHEN** its upstream count is read
+- **THEN** the count is 2, unaffected by those variables
+
+##### Example: missing commit
+
+- **GIVEN** a real clone whose `HEAD` names a commit whose object has been removed from `.git/objects`
+- **WHEN** its version is read
+- **THEN** the version is unknown
+
+##### Example: replaced commit
+
+- **GIVEN** a real clone whose `HEAD` commit is replaced through `git replace` by another commit, and whose original `HEAD` commit object has been removed
+- **WHEN** its version is read
+- **THEN** the version is unknown
+
+##### Example: user and system git configuration
+
+- **GIVEN** a real clone, a home directory whose `.gitconfig` holds a line git cannot read, and `GIT_CONFIG_GLOBAL` and `GIT_CONFIG_SYSTEM` naming such a file in the MCP server's environment
+- **WHEN** its version is read
+- **THEN** the version is the commit `HEAD` names, and git runs with `GIT_CONFIG_NOSYSTEM=1` and `GIT_CONFIG_GLOBAL=/dev/null`
+
+### Requirement: fetch_docs reads a local copy only inside its root
+
+`fetch_docs` SHALL accept the addresses `local+plugin://<plugin>@<marketplace>/<relative path>` and `local+clone://<owner>/<name>/<relative path>`. For each request it SHALL locate the copy again (the installed plugin named, or the clone of the repository named under the clone-roots) and SHALL NOT read any path that was not reached through that copy's root. A plugin address SHALL be accepted only for an installed plugin whose source repository its marketplace's records give, whether or not that repository can be read remotely; reading SHALL make no network request. The real path of the target, with every symbolic link resolved, SHALL be the root or lie inside the root, compared byte for byte; a path whose real path lies outside the root, directly or through a symbolic link, SHALL be refused. A chain of links that passes outside the root and ends inside it reads the file it ends at, which is inside the root. A path any of whose `/`-separated components has `.` as its first byte — in the request, or in the real path of the target relative to the root — SHALL be refused, so that `.git` (whose configuration can hold credentials in a remote URL), `.env` and similar files are never read. The check and the read SHALL concern the same file: the target SHALL be opened without following a symbolic link in its last component and without waiting on a special file, and the path of the opened file SHALL again be the root or lie inside it and be free of components whose first byte is `.`, or the request is refused. Only a regular file or a directory SHALL be read; any other kind of file SHALL be refused. An address holding a NUL character SHALL be refused as malformed before any copy is looked up. A file SHALL be read up to 10,000,000 bytes plus one, and a file holding more than 10,000,000 bytes SHALL be refused. A file that is not valid UTF-8 SHALL be refused. A readable file's content SHALL pass through the same sanitization and byte truncation as fetched web content. When the target is a directory, the result SHALL be the names of its entries one level deep, with a trailing `/` on entries that are directories themselves, sorted by the UTF-8 bytes of each listed name, its trailing `/` included (so `a.md` comes before `a/`) (a symbolic link is listed without `/` and not followed), without names whose first byte is `.`, without names that hold a control character (U+0000 to U+001F, or U+007F) or a line or paragraph separator (U+2028, U+2029), or that the sanitization of fetched content would change — such names are counted on a line of their own, so that every listed name reads back the same entry — and at most 500 names followed by a line giving how many names were not listed. An entry whose kind cannot be told (its status cannot be read) SHALL be counted with the names that cannot be shown. A listing longer than `max_bytes` SHALL be cut after a whole line, never inside a name, and followed by the truncation note. A real path, or the path of an opened file, that is not valid UTF-8 SHALL make the request refused rather than be decoded with replacement characters. A directory whose entries cannot all be read SHALL make the request refused rather than listed in part. In a plugin address the first `/` byte (0x2F) after the scheme ends the copy part; in a clone address the second `/` byte after the scheme does. An address without that `/` byte SHALL be refused as malformed; a copy's root is addressed with that `/` and an empty path. Addresses are cut at bytes, so a path whose first name starts with a combining mark is read like any other. An address for a copy that cannot be found SHALL be refused with an error naming the address. Addresses with any other scheme SHALL keep the existing behavior.
+
+#### Scenario: Paths that leave the copy are refused
+
+- **WHEN** `fetch_docs` is given a local address whose path leaves the copy's root
+- **THEN** the request is refused and nothing outside the root is read
+
+##### Example: path boundary cases
+
+| Path after the copy prefix | Expected |
+| --- | --- |
+| `references/guide.md` | content of that file |
+| `references/` | entry names of that directory |
+| (empty) | entry names of the copy's root |
+| `../other-plugin/secret.md` | refused |
+| `references/link-out` (symbolic link to a file outside the root) | refused |
+| `references/link-in` (symbolic link to a file inside the root) | content of the linked file |
+| `/etc/hosts` | refused |
+| `.git/config` | refused |
+| `references/.env` | refused |
+| `references/link-git` (symbolic link inside the root to `.git/config`) | refused |
+| `big.bin` (larger than 10,000,000 bytes) | refused |
+| `image.png` (not UTF-8) | refused |
+| `pipe` (a named pipe) | refused, without waiting for a writer |
+| `references/guide.md` followed by a NUL character and `.txt` | refused as malformed |
+| `references/link-round` (a link to a link outside the root that points back to `references/guide.md`) | content of `references/guide.md` |
+| a file at the root whose name starts with U+0301 COMBINING ACUTE ACCENT | content of that file |
+| `references/` followed by a name made of `.`, U+0301 COMBINING ACUTE ACCENT and `env` | refused |
+
+##### Example: directory listing
+
+- **GIVEN** a copy root containing `README.md`, `.claude-plugin/`, `references/`, `skills/` and `docs-link` (a symbolic link to `references/`)
+- **WHEN** `fetch_docs` is given the copy's root address
+- **THEN** the result lists `README.md`, `docs-link`, `references/` and `skills/`, in that order, and not `.claude-plugin/`
+
+##### Example: listing limit
+
+- **GIVEN** a directory `many/` in the copy holding the 501 files `f000.md` to `f500.md`
+- **WHEN** `fetch_docs` is given the address of `many/`
+- **THEN** the result lists `f000.md` to `f499.md` and then the line `(1 more entries not listed)`
+
+##### Example: content is sanitized
+
+- **GIVEN** a file in the copy containing an ANSI escape sequence and a right-to-left override character
+- **WHEN** `fetch_docs` reads it
+- **THEN** the result does not contain those characters
+
+##### Example: unknown copy
+
+- **GIVEN** no installed plugin `missing-plugin@example-market`
+- **WHEN** `fetch_docs` is given `local+plugin://missing-plugin@example-market/README.md`
+- **THEN** the request is refused with an error naming that address
+
+##### Example: plugin without a source repository
+
+- **GIVEN** an installed plugin `loose-plugin@example-market` whose marketplace has no entry in `known_marketplaces.json`
+- **WHEN** `fetch_docs` is given `local+plugin://loose-plugin@example-market/README.md`
+- **THEN** the request is refused with an error naming that address, and nothing in the plugin's install directory is read
+
+##### Example: replaced between check and open
+
+- **GIVEN** `references/guide.md` inside the copy, and a directory `elsewhere/` outside the copy that also holds a `guide.md`
+- **WHEN** after the path is resolved and before the file is opened, `references` is replaced by a symbolic link to `elsewhere`
+- **THEN** the request is refused and the content of `elsewhere/guide.md` is not returned
+
+##### Example: truncated local content
+
+- **GIVEN** a file in the copy holding `éééé` (8 bytes in UTF-8)
+- **WHEN** `fetch_docs` reads it with `max_bytes` = 5
+- **THEN** the result is `éé` followed by the same truncation note fetched web content gets, and holds no part of a third `é`
+
+##### Example: byte-wise root
+
+- **GIVEN** a copy root whose name ends in `é` written as U+00E9, and outside it a directory of the same name written as `e` followed by U+0301 COMBINING ACUTE ACCENT
+- **WHEN** the containment of a path in the second directory is checked against the first
+- **THEN** the path is outside the root
+
+##### Example: address separators
+
+| Address | Expected |
+| --- | --- |
+| `local+plugin://docs-plugin@example-market/` | entry names of the copy's root |
+| `local+plugin://docs-plugin@example-market` | refused as malformed |
+| `local+clone://example-org/private-tools/` | entry names of the clone's root |
+| `local+clone://example-org/private-tools` | refused as malformed |
+
+##### Example: names with control characters
+
+- **GIVEN** a directory `odd/` in the copy holding `a.md` and a file whose name holds a line feed
+- **WHEN** `fetch_docs` is given the address of `odd/`
+- **THEN** the result is `a.md` and then the line `(1 entry not listed: its name cannot be shown as written)`
+
+##### Example: names the sanitization would change
+
+- **GIVEN** a directory `odd/` in the copy holding `a.md` and a file whose name holds U+202E RIGHT-TO-LEFT OVERRIDE
+- **WHEN** `fetch_docs` is given the address of `odd/`
+- **THEN** the result is `a.md` and then the line `(1 entry not listed: its name cannot be shown as written)`
+
+##### Example: NUL before lookup
+
+- **GIVEN** no installed plugin `missing-plugin@example-market`
+- **WHEN** `fetch_docs` is given `local+plugin://missing-plugin@example-market/a` followed by a NUL character
+- **THEN** the request is refused as malformed, not as an unknown copy
+
+##### Example: listing cut at whole names
+
+- **GIVEN** a directory `cut/` in the copy holding `alpha.md` and `alphabet.md`
+- **WHEN** `fetch_docs` lists `cut/` with `max_bytes` = 12
+- **THEN** the result starts with the line `alpha.md`, holds no part of `alphabet.md`, and ends with a truncation note
+
+##### Example: entries whose kind cannot be told
+
+- **GIVEN** a directory `shut/` in the copy that can be read but not searched, holding `a.md` and the directory `sub/`
+- **WHEN** `fetch_docs` lists `shut/`
+- **THEN** no name is listed and the line `(2 entries not listed: their names cannot be shown as written)` follows
+
+##### Example: path bytes that are not UTF-8
+
+| Step whose result cannot be decoded as UTF-8 | Expected |
+| --- | --- |
+| the bytes `/a` followed by `0xFF`, given to the path decoder | no path |
+| the real path of `references/guide.md` | the request is refused and no content is returned |
+| the path of the opened `references/guide.md` | the request is refused and no content is returned |
+
+##### Example: listing that fails partway
+
+- **GIVEN** a directory `references/` in the copy whose reading fails after its first entry
+- **WHEN** `fetch_docs` lists `references/`
+- **THEN** the request is refused and no listing is returned
+
+##### Example: listing in byte order
+
+- **GIVEN** a directory `order/` in the copy holding `äa.md` (`ä` precomposed, U+00E4) and `a`, U+0308, `x.md`
+- **WHEN** `fetch_docs` lists `order/`
+- **THEN** the first line is `a`, U+0308, `x.md` and the second is `äa.md`

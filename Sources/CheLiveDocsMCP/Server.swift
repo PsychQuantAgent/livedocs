@@ -9,6 +9,7 @@ final class CheLiveDocsMCPServer {
     private let server: Server
     private let transport: StdioTransport
     private let engine: DiscoveryEngine
+    private let localCopies: LocalCopyLocating
     private let tools: [Tool]
 
     /// Disk-persisted ETag cache (#58): the revalidation half of the warm win
@@ -22,10 +23,15 @@ final class CheLiveDocsMCPServer {
         return ETagCacheStore(persistURL: file)
     }
 
-    init(engine: DiscoveryEngine = DiscoveryEngine(
-        http: ETagCachingHTTPClient(inner: URLSessionHTTPClient(),
-                                    store: CheLiveDocsMCPServer.defaultCacheStore()))) {
-        self.engine = engine
+    /// `localCopies` locates installed plugins and listed clones (#64); the default is
+    /// this machine's records, read-only.
+    init(engine: DiscoveryEngine? = nil,
+         localCopies: LocalCopyLocating = LocalCopyLocator.standard(git: ProcessGitInfo())) {
+        self.engine = engine ?? DiscoveryEngine(
+            http: ETagCachingHTTPClient(inner: URLSessionHTTPClient(),
+                                        store: CheLiveDocsMCPServer.defaultCacheStore()),
+            localCopies: localCopies)
+        self.localCopies = localCopies
         self.tools = Self.defineTools()
         self.server = Server(
             name: "che-livedocs-mcp",
@@ -54,7 +60,7 @@ final class CheLiveDocsMCPServer {
         return [
             Tool(
                 name: "resolve_source",
-                description: "Discover the best PRIMARY documentation source(s) for a library, freshest+highest-fidelity first. Tries llms.txt → package registry → repo. Returns ranked JSON {kind,url,fidelity,freshness,version}. Pass fetch_top:true to ALSO get the top result's raw content in the same call (one round-trip instead of resolve→fetch_docs; on a fetch miss the ranked list still returns — descend it with fetch_docs). Empty result means no primary source found — fall back to context7/web and label it low-fidelity. Provide library (+ecosystem) and/or an explicit docs_url.",
+                description: "Discover the best PRIMARY documentation source(s) for a library, freshest+highest-fidelity first. Tries llms.txt → package registry → repo. Returns ranked JSON {kind,url,fidelity,freshness,version}. Pass fetch_top:true to ALSO get the top result's raw content in the same call (one round-trip instead of resolve→fetch_docs; on a fetch miss the ranked list still returns — descend it with fetch_docs). Empty result means no primary source found — fall back to context7/web and label it low-fidelity. Provide library (+ecosystem) and/or an explicit docs_url, or repo:\"owner/name\" for a GitHub repository: when its page cannot be read anonymously (e.g. a private plugin), the LOCAL copies of that exact repo are listed instead as kind=localCopy (installed Claude Code plugin first, else a git clone under the folders in $XDG_CONFIG_HOME/livedocs/clone-roots), each with a `local` object {copy, version, remote_version, remote_newer, as_of, repository_folder} giving the remote as of the last sync (remote_newer null = cannot tell) and the folder of the repository that the copy's root is (\"\" = the whole repository, null = unknown). Read-only, no credentials.",
                 inputSchema: .object([
                     "type": .string("object"),
                     "properties": .object([
@@ -62,6 +68,7 @@ final class CheLiveDocsMCPServer {
                         "ecosystem": ecosystemEnum,
                         "version": versionProp,
                         "docs_url": .object(["type": .string("string"), "description": .string("Explicit docs host/URL to probe for llms.txt, e.g. https://hono.dev")]),
+                        "repo": .object(["type": .array([.string("string"), .string("null")]), "description": .string("A GitHub repository as owner/name. When its page cannot be read anonymously, its local copies are listed as localCopy sources (read them with fetch_docs).")]),
                         "fetch_top": .object(["type": .string("boolean"), "description": .string("Also fetch the top-ranked source's raw content in this same call (#59) — saves the second round-trip for docs/config questions. Sanitized + truncated like fetch_docs.")]),
                         "max_bytes": .object(["type": .string("integer"), "description": .string("With fetch_top: truncation cap for the fetched content (default 200000)")])
                     ])
@@ -69,11 +76,11 @@ final class CheLiveDocsMCPServer {
             ),
             Tool(
                 name: "fetch_docs",
-                description: "Fetch the RAW text of a source URL (a resolve_source result, an llms.txt, a raw README). This is the high-fidelity path: verbatim primary content, no lossy index in between. Use for config/API-signature questions where exactness matters.",
+                description: "Fetch the RAW text of a source URL (a resolve_source result, an llms.txt, a raw README). This is the high-fidelity path: verbatim primary content, no lossy index in between. Use for config/API-signature questions where exactness matters. Also reads a file of a LOCAL copy listed by resolve_source: local+plugin://<plugin>@<marketplace>/<path> or local+clone://<owner>/<name>/<path> — only inside the copy (symbolic links resolved), never a component starting with '.', only regular files (at most 10,000,000 bytes of UTF-8) and folders; a folder path returns its entry names.",
                 inputSchema: .object([
                     "type": .string("object"),
                     "properties": .object([
-                        "url": .object(["type": .string("string"), "description": .string("The source URL to fetch verbatim")]),
+                        "url": .object(["type": .string("string"), "description": .string("The source URL to fetch verbatim, or a local+plugin:// / local+clone:// address from resolve_source")]),
                         "max_bytes": .object(["type": .string("integer"), "description": .string("Optional truncation cap (default 200000)")])
                     ]),
                     "required": .array([.string("url")])
@@ -132,37 +139,39 @@ final class CheLiveDocsMCPServer {
         }
     }
 
-    private func execute(name: String, args: [String: Value]) async throws -> String {
+    func execute(name: String, args: [String: Value]) async throws -> String {
         switch name {
         case "resolve_source":
             let req = DiscoveryRequest(
                 library: args["library"]?.stringValue,
                 ecosystem: args["ecosystem"]?.stringValue.flatMap(Ecosystem.init(rawValue:)),
                 docsURL: args["docs_url"]?.stringValue,
-                version: args["version"]?.stringValue
+                version: args["version"]?.stringValue,
+                repo: try Self.repoArgument(args["repo"])
             )
             // Composite one-call path (#59): resolve + fetch the top result together,
             // saving the agent a whole round-trip. Content goes through the SAME
             // sanitize/truncate pipeline as fetch_docs — never a second, laxer path.
             if args["fetch_top"]?.boolValue == true {
                 let (sources, topRaw) = await engine.resolveSourcesFetchingTop(req)
-                if sources.isEmpty {
-                    return #"{"sources":[],"note":"No primary source found. Fall back to context7/web and label it LOW fidelity."}"#
-                }
+                if sources.isEmpty { return noSources(repo: req.repo) }
                 let cap = max(0, args["max_bytes"]?.intValue ?? 200_000)
                 let content = topRaw.map { TextSanitize.truncateUTF8(TextSanitize.forModel($0), maxBytes: cap) }
                 return encodeSourcesWithTop(sources, topContent: content)
             }
             let sources = await engine.resolveSources(req)
-            if sources.isEmpty {
-                return #"{"sources":[],"note":"No primary source found. Fall back to context7/web and label it LOW fidelity."}"#
-            }
+            if sources.isEmpty { return noSources(repo: req.repo) }
             return encodeSources(sources)
 
         case "fetch_docs":
             guard let url = args["url"]?.stringValue else { throw ToolError.missing("url") }
             // Clamp: a negative max_bytes would trap `prefix(_:)` and kill the server.
             let cap = max(0, args["max_bytes"]?.intValue ?? 200_000)
+            // A local copy (#64): located again and read only inside its root; the
+            // HTTP path and its SSRF guard are untouched.
+            if LocalCopyReader.isLocalAddress(url) {
+                return try LocalCopyReader.read(address: url, locator: localCopies, maxBytes: cap)
+            }
             let raw = try await engine.fetchRaw(url: url)
             // Strip control/ANSI/bidi from untrusted fetched content, then truncate
             // on a UTF-8 byte boundary (the cap is in bytes, not Characters).
@@ -213,6 +222,23 @@ final class CheLiveDocsMCPServer {
         }
     }
 
+    /// The `repo` argument: absent or JSON null is no repo; a string must be `owner/name`;
+    /// any other value is the same error as a malformed string.
+    static func repoArgument(_ value: Value?) throws -> RepoID? {
+        switch value {
+        case nil, .null?: return nil
+        case .string(let text)?: return try parseRepo(text)
+        case let other?: throw ToolError.invalidRepo(String(describing: other))
+        }
+    }
+
+    /// Parse the `repo` argument of resolve_source: `owner/name`, or an error naming
+    /// that form.
+    static func parseRepo(_ text: String) throws -> RepoID {
+        guard let repo = RepoID(parsing: text) else { throw ToolError.invalidRepo(text) }
+        return repo
+    }
+
     /// Resolve the directory to introspect a runtime for. An explicit `path` must
     /// exist and be a directory (else a clear error, rather than silently reading
     /// the wrong place); with no path we fall back to the server's cwd.
@@ -228,19 +254,41 @@ final class CheLiveDocsMCPServer {
     // MARK: - JSON encoding (hand-rolled to keep LiveDocsCore free of an encoding policy)
 
     private func sourcesArray(_ sources: [DiscoverySource]) -> [[String: Any]] {
-        sources.map {
-            [
-                "kind": $0.kind.rawValue,
-                "url": $0.url,
-                "fidelity": fidelityName($0.fidelity),
-                "freshness": freshnessName($0.freshness),
-                "version": $0.version as Any,
-                "title": $0.title as Any
+        sources.map { s in
+            var entry: [String: Any] = [
+                "kind": s.kind.rawValue,
+                "url": s.url,
+                "fidelity": fidelityName(s.fidelity),
+                "freshness": freshnessName(s.freshness),
+                "version": s.version as Any,
+                "title": s.title as Any
             ]
+            if let local = s.local {
+                entry["local"] = [
+                    "copy": local.copy,
+                    "version": local.version.map { $0 as Any } ?? NSNull(),
+                    "remote_version": local.remoteVersion.map { $0 as Any } ?? NSNull(),
+                    "remote_newer": local.remoteNewer.map { $0 as Any } ?? NSNull(),
+                    "as_of": local.asOf,
+                    "repository_folder": local.repositoryFolder.map { $0 as Any } ?? NSNull(),
+                ] as [String: Any]
+            }
+            return entry
         }
     }
 
-    private func encodeSources(_ sources: [DiscoverySource]) -> String {
+    /// Internal (not private) so the `local` object can be tested without a transport.
+    /// The answer when nothing was found. A named repository gets its own note: a web search cannot
+    /// help with a private one and would send its name out (#64).
+    func noSources(repo: RepoID?) -> String {
+        guard repo != nil else {
+            return #"{"sources":[],"note":"No primary source found. Fall back to context7/web and label it LOW fidelity."}"#
+        }
+        let note = "The repository can be read neither anonymously nor from a local copy. A private one is found when it is installed as a Claude Code plugin, or when the folder its clone is in is listed in ~/.config/livedocs/clone-roots. Do not look a private repository up on the web."
+        return jsonString(["sources": [Any](), "note": note])
+    }
+
+    func encodeSources(_ sources: [DiscoverySource]) -> String {
         jsonString(["sources": sourcesArray(sources)])
     }
 
@@ -259,7 +307,9 @@ final class CheLiveDocsMCPServer {
                 "content": content
             ] as [String: Any]
         } else {
-            obj["note"] = "top_content unavailable (fetch failed) — descend sources with fetch_docs"
+            obj["note"] = sources.first?.kind == .localCopy
+                ? "top_content is not given for a local copy — read its files with fetch_docs"
+                : "top_content unavailable (fetch failed) — descend sources with fetch_docs"
         }
         return jsonString(obj)
     }
@@ -414,12 +464,14 @@ enum ToolError: Error, LocalizedError {
     case missing(String)
     case unknownTool(String)
     case invalidPath(String)
+    case invalidRepo(String)
 
     var errorDescription: String? {
         switch self {
         case .missing(let p): return "Required parameter '\(p)' is missing"
         case .unknownTool(let n): return "Unknown tool '\(n)'"
         case .invalidPath(let p): return "path '\(p)' does not exist or is not a directory"
+        case .invalidRepo(let r): return "repo '\(r)' is not of the form owner/name (letters, digits, '.', '_', '-')"
         }
     }
 }

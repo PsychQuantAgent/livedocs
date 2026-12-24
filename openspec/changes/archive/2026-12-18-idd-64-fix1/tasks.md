@@ -1,0 +1,26 @@
+## 1. 測試（先寫、先看到失敗）
+
+- [x] 1.1 `Tests/LiveDocsCoreTests/LocalCopyEngineTests.swift`：HTTP 替身記錄請求的網址、可以回任意狀態碼或拋錯；對 200、204、404、429、500 與連線失敗各斷言結果，並斷言唯一的請求是 `https://github.com/example-org/private-tools`；標記 `spec-example: local-copy-source / anonymous probe answers`；驗證：`swift test --filter LocalCopyEngineTests` 實作前失敗、實作後通過（Requirement: Local copies are listed only for a named repository that cannot be read remotely）
+- [x] 1.2 `Tests/CheLiveDocsMCPTests/LocalCopyToolTests.swift`：經由 server 的工具執行路徑（`execute(name:args:)`）送出表上每一個 `repo` 值，字串錯誤、數字、陣列都回帶 `owner/name` 的錯誤，`null` 不出錯且不查本機；標記 `spec-example: local-copy-source / malformed repo argument`；驗證：`swift test --filter LocalCopyToolTests` 實作前失敗、實作後通過（Requirement: Local copies are listed only for a named repository that cannot be read remotely）
+- [x] 1.3 `Tests/LiveDocsCoreTests/LocalCopyTests.swift`：identity 表照 Example 的方向建資料（查 `private-tools`、來源是 `private-tools-extra`），加 `.`、`plugins/tools`、`../tools` 三列；標記 `spec-example: local-copy-source / identity comparisons`；驗證：`swift test --filter LocalCopyTests` 實作前失敗、實作後通過（Requirement: Installed plugins are found by repository identity from local records）
+- [x] 1.4 同檔：兩筆安裝紀錄指向不同目錄時沒有本機副本；標記 `spec-example: local-copy-source / unreadable records yield no copy`；驗證同 1.3（Requirement: Installed plugins are found by repository identity from local records）
+- [x] 1.5 同檔：clone 表的相對路徑那一列真的在工作目錄底下放一個 clone；加 `.` 開頭的 clone、指向別處 clone 的 symbolic link、`.git` 是 symbolic link、`[Remote "origin"]` 加引號與註解、`git://`、`github.com.example.net` 六列；標記 `spec-example: local-copy-source / clone lookup cases`；驗證同 1.3（Requirement: Clones are found only under roots the user listed）
+- [x] 1.6 同檔：`.git/config` 對 origin 設 `promisor = true` 的 clone 找得到、版本與遠端狀態都是 nil，假的 git 沒有被呼叫；標記 `spec-example: local-copy-source / partial clone`；驗證同 1.3（Requirement: A local-copy source states which copy it is and the remote as of the last sync）
+- [x] 1.7 新檔 `Tests/CheLiveDocsMCPTests/GitInfoTests.swift`：用真的 git 建一個 bare origin 與 clone，`ProcessGitInfo` 對 upstream 是 `origin/main`（落後兩個 commit、沒有新的）、本機分支 `main`、沒有 upstream 四種情況回 2、0、nil、nil；標記 `spec-example: local-copy-source / upstream kinds`；驗證：`swift test --filter GitInfoTests` 實作前失敗、實作後通過（Requirement: A local-copy source states which copy it is and the remote as of the last sync）
+- [x] 1.8 `Tests/LiveDocsCoreTests/LocalCopyTests.swift`：named pipe 被拒、而且不等寫入端（測試在逾時內結束）；標記 `spec-example: local-copy-source / path boundary cases`；驗證同 1.3（Requirement: fetch_docs reads a local copy only inside its root）
+- [x] 1.9 同檔：根目錄多一個指向 `references/` 的 `docs-link`，清單是 `README.md`、`docs-link`、`references/`、`skills/`；標記 `spec-example: local-copy-source / directory listing`；驗證同 1.3（Requirement: fetch_docs reads a local copy only inside its root）
+- [x] 1.10 同檔：501 個檔的資料夾列出 500 個名稱與一行 `(1 more entries not listed)`；標記 `spec-example: local-copy-source / listing limit`；驗證同 1.3（Requirement: fetch_docs reads a local copy only inside its root）
+- [x] 1.11 同檔：marketplace 不在 `known_marketplaces.json` 的已安裝 plugin，`fetch_docs` 位址被拒、錯誤含位址；標記 `spec-example: local-copy-source / plugin without a source repository`；驗證同 1.3（Requirement: fetch_docs reads a local copy only inside its root）
+- [x] 1.12 `Tests/CheLiveDocsMCPTests/LocalCopyToolTests.swift`：經由 `execute(name:args:)` 對 `fetch_docs` 送找不到的 plugin 位址，回錯誤且含位址；標記 `spec-example: local-copy-source / unknown copy`；驗證同 1.2（Requirement: fetch_docs reads a local copy only inside its root）
+
+## 2. 實作
+
+- [x] 2.1 [after: 1.3, 1.4, 1.5, 1.6, 1.8, 1.9, 1.10, 1.11] `Sources/LiveDocsCore/LocalCopy.swift`：讀檔改成開檔後以已開檔案的實際路徑再檢查、只讀一般檔案與資料夾、有上限地讀、清單不跟隨 symbolic link；clone 候選檢查實際路徑與 `.git` 型態、`.` 開頭的子資料夾也算；照 git 設定語法讀 origin、限定 URL 形式；partial clone 不呼叫 git；plugin 沒有來源 repo、多筆安裝指向不同目錄、字串 source 不是 `.` 或 `./` 開頭時都不列；驗證：`swift test --filter LocalCopyTests` 全過（Requirement: Installed plugins are found by repository identity from local records；Requirement: Clones are found only under roots the user listed；Requirement: fetch_docs reads a local copy only inside its root）
+- [x] 2.2 [after: 1.7] `Sources/CheLiveDocsMCP/ProcessRunner.swift` 加選填的環境變數；`Sources/CheLiveDocsMCP/GitInfo.swift` 不讀全域與系統設定、不延遲抓取、upstream 不是 `refs/remotes/origin/` 就回 nil；驗證：`swift test --filter GitInfoTests` 全過（Requirement: A local-copy source states which copy it is and the remote as of the last sync）
+- [x] 2.3 [after: 1.1, 1.2, 1.12] `Sources/CheLiveDocsMCP/Server.swift`：非字串的 `repo` 回錯誤、`null` 當沒給；`execute(name:args:)` 改成模組內可見供測試呼叫；驗證：`swift test --filter LocalCopyToolTests` 與 `--filter LocalCopyEngineTests` 全過（Requirement: Local copies are listed only for a named repository that cannot be read remotely）
+
+## 3. skill、文件與整體驗證
+
+- [x] 3.1 `plugins/livedocs/skills/look-up/SKILL.md`：clone 的更新指令寫成在 `local.copy` 資料夾執行，更新後重新 `resolve_source` 並引用新的版本；`README.md` 同步寫入讀檔與 clone 的新限制；驗證：讀過兩處文字與 requirement 一致（Requirement: The look-up skill routes private repository documentation to local copies）
+  - spectra-exclude: local-copy-source / A private plugin's references are read locally | the skill is prose the model follows; a test can only check that words exist in the file, not that the model routes by them
+- [x] 3.2 [after: 2.1, 2.2, 2.3, 3.1] 跑 `swift test` 全部通過，並確認每個改到的 Example 都有帶標記的測試；驗證：`swift test` 結束碼 0
