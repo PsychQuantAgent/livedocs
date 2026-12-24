@@ -71,7 +71,7 @@ upgrade prompt. A bare conceptual question with no consuming project → skip th
 **Latest, then defer to local:**
 - `latest_version{library, ecosystem}` → web-latest (for a runtime, the language's latest release).
   **Not for a local copy**: a `localCopy` source makes no `latest_version` call; its `local`
-  object's `remote_newer` alone decides whether to ask about an update.
+  object's `remote_newer` is the only sign of a newer version.
 - Compare — the local version is **always the answer**; web only gates the upgrade:
   - local **==** latest → answer from local.
   - web newer, user **declines** → answer from local.
@@ -93,22 +93,22 @@ skill's script, and no other git command. What the user agrees to is one folder,
 another: `local.copy`, from `local.version` to `local.remote_version`, the commit the last fetch
 brought. The script does not fetch; if the user wants what the remote has now, they fetch first.
 
-1. Before you ask, see whether the script takes the clone on:
+1. Before you ask, see whether the script would do it:
 
    ```sh
    bash "${CLAUDE_SKILL_DIR}/scripts/update-clone.sh" check '<local.copy>' <local.version> <local.remote_version>
    ```
 
-   Exit status 0: it printed a token; keep it. 3: it refused; say why, and do not ask. It does not
-   look at changes in the clone's files: the update refuses when one is in the way.
+   Exit status 0: it printed a token; keep it. 3: it refused; say why, and do not ask. It refuses,
+   among others, a clone with changes that are not committed: only the user can put those aside.
 2. Ask, naming the folder and the two commits. After they confirm:
 
    ```sh
    bash "${CLAUDE_SKILL_DIR}/scripts/update-clone.sh" update '<local.copy>' <local.version> <local.remote_version> <token>
    ```
 
-   Exit status 0: updated. 3: refused, the clone is as it was. 4: git stopped partway, so the files
-   may not match the version. Say which, with the reason it prints; do not try another way.
+   Exit status 0: updated. 3: refused, nothing was changed. 4: git began and did not finish, so the
+   files may not match the version. Say which, with the reason it prints; do not try another way.
 
 Write the folder inside single quotes, each `'` in it as `'\''` — never double quotes, where `$` and
 backquotes would still be expanded.
@@ -182,13 +182,13 @@ when reading the fetched docs:
    docs answer for any of its pages, so only that address tells whether the page can be read.
    - lists the repository page → `fetch_docs` the URL you were given (GitHub's own pages, such as
      `/features/copilot`, answer the same way);
-   - lists a local copy → find the file there. In the URL, after `/blob/`, `/tree/`, `/raw/` or
-     `/blame/`, come the name of a branch, tag or commit (it may hold `/`) and a path in the
+   - lists a local copy → find the file there. In the URL (without its query and fragment,
+     percent-decoded), after `/blob/`, `/tree/`, `/raw/` or `/blame/`, come the name of a branch, tag or commit (it may hold `/`) and a path in the
      repository; the copy's root is the folder `local.repository_folder` of that repository (`""`:
      all of it). Take one part as the name, take `local.repository_folder` off the front of the
      path, and `fetch_docs` what is left. When the path is not under that folder, or the copy has no
-     such file or folder, take one part more as the name, and so on while a path is left; none found
-     → say that the copy does not hold the page. `repository_folder` is `null` → say so and ask which
+     such file or folder, take one part more as the name, and so on while a path is left, and
+     then say which name and path you assumed; none found → say that the copy does not hold the page. `repository_folder` is `null` → say so and ask which
      file of the copy is meant. A URL that names no path (the repository itself, or `/tree/` and one
      part) → the copy's `README.md`. Any other page (an issue, a wiki page) → say that a local copy
      does not hold it. Name the file you read. If the URL names a branch, tag or commit, say

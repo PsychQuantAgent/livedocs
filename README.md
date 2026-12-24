@@ -100,8 +100,8 @@ from the copy already on your machine, without publishing anything and without y
   version or `HEAD`), and the remote as of the last sync: for a plugin, the version your local
   marketplace listing gives (as of the last marketplace update); for a clone, the commit its
   upstream named and whether that is ahead (as of the last fetch). `remote_newer: null` means it could
-  not be told. `repository_folder` is the folder of the repository that the copy's root is (`""`: all
-  of it, `null`: unknown).
+  not be told. `repository_folder` is the folder of the repository that the copy's root is, as its
+  marketplace gives it now (`""`: all of the repository, `null`: unknown).
 - Installed plugins are found from Claude Code's own records: in `$CLAUDE_CONFIG_DIR` when it is
   an absolute path, in `~/.claude` when it is not set or is empty. Any other value (a relative
   path) means no installed plugin is found, rather than the records of another configuration.
@@ -145,11 +145,12 @@ from the copy already on your machine, without publishing anything and without y
 - The MCP server never updates a copy. When the remote is newer, the `look-up` skill asks you first
   and runs the update only if you agree; afterwards it looks the copy up again and answers from the
   version that is there. For a clone the skill runs its own script: a fast-forward to the commit your
-  last fetch brought, without fetching. It runs nothing the clone holds (no hook file, and a clone
-  whose `.git/config` sets anything beyond a short list of plain settings is refused), but your own
-  git configuration applies, its hooks and filters such as Git LFS included. When it refuses, the
-  clone's branch, commit and files are as they were; when git fails partway, the skill says that the
-  files may not match the version.
+  last fetch brought, without fetching. The script looks first and refuses, before anything is
+  changed, a clone with changes that are not committed, one whose `.git/config` sets anything beyond a
+  short list of plain settings, and an update that changes a submodule or adds a file where something
+  stands. It runs nothing the clone holds and no hook file, but the rest of your own git configuration
+  applies: its content filters (Git LFS may download) and its `hook.<name>` commands run. When git
+  begins and does not finish, the skill says that the files may not match the version.
 - A clone whose `origin` has several urls, and a plugin its marketplace lists twice, are
   not used: which repository they hold is not certain.
 

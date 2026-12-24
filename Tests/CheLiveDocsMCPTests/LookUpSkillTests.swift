@@ -43,9 +43,11 @@ final class LookUpSkillTests: XCTestCase {
     func testFindingAPageInALocalCopyIsStated() throws {
         let text = try skill().split(whereSeparator: \.isWhitespace).joined(separator: " ")
         let rules = try offsets(["lists a local copy → find the file there",
+                                 "without its query and fragment, percent-decoded",
                                  "after `/blob/`, `/tree/`, `/raw/` or `/blame/`",
                                  "Take one part as the name, take `local.repository_folder` off the front of the path",
                                  "When the path is not under that folder, or the copy has no such file or folder, take one part more as the name",
+                                 "then say which name and path you assumed",
                                  "none found → say that the copy does not hold the page",
                                  "`repository_folder` is `null` → say so and ask which file of the copy is meant",
                                  "A URL that names no path (the repository itself, or `/tree/` and one part) → the copy's `README.md`",

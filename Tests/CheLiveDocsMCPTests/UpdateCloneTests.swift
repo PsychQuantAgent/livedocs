@@ -2,7 +2,7 @@ import XCTest
 
 /// The look-up skill's `update-clone.sh`, run on real clones. Each case works on copies of one
 /// clone at commit `from`, whose last fetch brought commit `to` (which changes `a.txt` and adds
-/// `b.txt`), while the environment names another clone (`other`), which must stay as it is.
+/// `b.txt`, `ignored.txt` and `new/c.txt`), while the environment names another clone (`other`), which must stay as it is.
 final class UpdateCloneTests: GitTestCase {
     private var clone = "", from = "", to = "", home = ""
 
@@ -16,12 +16,17 @@ final class UpdateCloneTests: GitTestCase {
         try put("*.txt filter=probe\n", work + "/.gitattributes")   // `probe` is defined only where a case says so
         try put("kept\n", work + "/kept.txt")
         try put("first\n", work + "/a.txt")
+        try FileManager.default.createDirectory(atPath: work + "/folder", withIntermediateDirectories: true)
+        try put("first\n", work + "/folder/d.txt")
         git(["add", "."], in: work); git(["commit", "-q", "-m", "x"], in: work)
         git(["push", "-q", "-u", "origin", "main"], in: work)
         git(["clone", "-q", origin, clone])
         try put("second\n", work + "/a.txt")
         try put("second\n", work + "/b.txt")
         try put("second\n", work + "/ignored.txt")
+        try put("second\n", work + "/folder/d.txt")
+        try FileManager.default.createDirectory(atPath: work + "/new", withIntermediateDirectories: true)
+        try put("second\n", work + "/new/c.txt")
         git(["add", "-f", "."], in: work); git(["commit", "-q", "-m", "y"], in: work)
         git(["push", "-q", "origin", "main"], in: work)
         git(["fetch", "-q"], in: clone)
@@ -69,71 +74,83 @@ final class UpdateCloneTests: GitTestCase {
         return (dir + "/it's named", dir + "/other")
     }
 
+    /// A clone with the submodule `sub`, one commit behind an upstream that `change` made. The
+    /// submodule's own configuration names programs that write `submodule-program-ran`.
+    private func cloneWithSubmodule(_ name: String, change: (_ work: String) throws -> Void) throws -> String {
+        let file = ["-c", "protocol.file.allow=always"], subOrigin = base + "/\(name)-sub"
+        let origin = base + "/\(name).git", work = base + "/\(name)-work", clone = base + "/" + name
+        git(["init", "-q", subOrigin]); commit(subOrigin, "f")
+        git(["init", "-q", "--bare", origin]); git(["clone", "-q", origin, work])
+        git(file + ["submodule", "--quiet", "add", subOrigin, "sub"], in: work)
+        git(["commit", "-q", "-m", "x"], in: work)
+        git(["push", "-q", "-u", "origin", "main"], in: work)
+        git(file + ["clone", "-q", "--recurse-submodules", origin, clone])
+        try change(work)
+        git(["add", "-A", "."], in: work); git(["commit", "-q", "-m", "y"], in: work)
+        git(["push", "-q", "--no-recurse-submodules", "origin", "main"], in: work)
+        git(["fetch", "-q", "--no-recurse-submodules"], in: clone)
+        try put("local change", clone + "/sub/f")
+        let ran = base + "/submodule-program-ran"
+        try put("* filter=probe\n", clone + "/.git/modules/sub/info/attributes")
+        for (key, value) in [("filter.probe.clean", "touch '\(ran)'; cat"), ("core.fsmonitor", "touch '\(ran)'; false")] {
+            git(["config", "-f", clone + "/.git/modules/sub/config", key, value])
+        }
+        return clone
+    }
+
     // spec-example: local-copy-source / update takes the clone to the commit agreed on
     func testUpdateTakesTheCloneToTheCommitAgreedOn() throws {
-        // a clone one commit behind, with a submodule that the commit moves and that is changed here
-        let file = ["-c", "protocol.file.allow=always"], subOrigin = base + "/sub-origin", super_ = base + "/super.git"
-        let superWork = base + "/super-work", withSub = base + "/with-sub"
-        git(["init", "-q", subOrigin]); commit(subOrigin, "f")
-        git(["init", "-q", "--bare", super_]); git(["clone", "-q", super_, superWork])
-        git(file + ["submodule", "--quiet", "add", subOrigin, "sub"], in: superWork)
-        git(["commit", "-q", "-m", "a"], in: superWork)
-        git(["push", "-q", "-u", "origin", "main"], in: superWork)
-        git(file + ["clone", "-q", "--recurse-submodules", super_, withSub])
-        try put("second", subOrigin + "/f")
-        git(["commit", "-q", "-am", "b"], in: subOrigin)
-        git(file + ["pull", "-q", "origin", "main"], in: superWork + "/sub")
-        git(["commit", "-q", "-am", "b"], in: superWork)
-        git(["push", "-q", "origin", "main"], in: superWork)
-        git(["fetch", "-q", "--no-recurse-submodules"], in: withSub)
-        try put("local change", withSub + "/sub/f")
-        let ranInSub = base + "/submodule-program-ran"
-        try put("* filter=probe\n", withSub + "/.git/modules/sub/info/attributes")
-        for (key, value) in [("filter.probe.clean", "touch '\(ranInSub)'; cat"), ("core.fsmonitor", "touch '\(ranInSub)'; false")] {
-            git(["config", "-f", withSub + "/.git/modules/sub/config", key, value])
+        let fm = FileManager.default
+        let withSub = try cloneWithSubmodule("with-sub") { try self.put("second\n", $0 + "/a.txt") }
+        let hook = { (path: String, ran: String) in
+            try self.put("#!/bin/sh\necho ran > '\(ran)'\n", path)
+            try fm.setAttributes([.posixPermissions: 0o755], ofItemAtPath: path)
         }
-
-        for name in ["plain", "upstream", "origin-gone", "hook", "submodule", "local-change"] {
+        for name in ["plain", "upstream", "origin-gone", "hook file", "hooksPath", "submodule", "untracked"] {
             let (named, other) = try pair(name, from: name == "submodule" ? withSub : clone)
             let x = rev(named), y = rev(named, "origin/main"), ran = base + "/" + name + "/hook-ran"
-            let otherBefore = files(other), otherHead = rev(other)
+            let otherBefore = files(other), otherHead = rev(other), config = try String(contentsOfFile: home + "/.gitconfig", encoding: .utf8)
+            defer { try? put(config, home + "/.gitconfig") }
             if name == "origin-gone" { git(["remote", "set-url", "origin", base + "/no-such-repository"], in: named) }
-            if name == "local-change" { try put("mine\n", named + "/kept.txt") }
-            if name == "hook" {
-                try put("#!/bin/sh\necho ran > '\(ran)'\n", named + "/.git/hooks/post-merge")
-                try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: named + "/.git/hooks/post-merge")
+            if name == "hook file" { try hook(named + "/.git/hooks/post-merge", ran) }
+            if name == "hooksPath" {
+                try fm.createDirectory(atPath: home + "/hooks", withIntermediateDirectories: true)
+                try hook(home + "/hooks/post-merge", ran)
+                try put(config + "[core]\n\thooksPath = \(home)/hooks\n", home + "/.gitconfig")
             }
+            if name == "untracked" { try put("mine\n", named + "/note"); try put("mine\n", named + "/.DS_Store") }
             let checked = try script(["check", named, x, y], other: other)
             XCTAssertEqual(checked.status, 0, "\(name): \(checked.output)")
             if name == "upstream" {
-                git(["remote", "add", "fork", super_], in: named)
+                git(["remote", "add", "fork", base + "/with-sub.git"], in: named)
                 git(["fetch", "-q", "--no-recurse-submodules", "fork"], in: named)
                 git(["branch", "-q", "--set-upstream-to=fork/main"], in: named)
             }
             let updated = try script(["update", named, x, y, checked.output], other: other)
             XCTAssertEqual(updated.status, 0, "\(name): \(updated.output)")
-            XCTAssertFalse(FileManager.default.fileExists(atPath: ranInSub), "a program of the submodule's configuration ran")
+            XCTAssertFalse(fm.fileExists(atPath: base + "/submodule-program-ran"), "a program of the submodule's configuration ran")
             XCTAssertEqual(rev(named), y, name)
             XCTAssertEqual(rev(named, "origin/main"), y, name)
-            XCTAssertEqual(git(["stash", "list"], in: named), "", name)
-            XCTAssertEqual(git(["diff", "HEAD", "--name-only", "--ignore-submodules=all"], in: named),
-                           name == "local-change" ? "kept.txt\n" : "", name)
-            if name == "local-change" { XCTAssertEqual(files(named)["kept.txt"], Data("mine\n".utf8)) }
-            if name == "submodule" { XCTAssertEqual(files(named)["sub/f"], Data("local change".utf8)) } else {
-                XCTAssertEqual(files(named)["a.txt"], Data("second\n".utf8), name)
-                XCTAssertEqual(files(named)["b.txt"], Data("second\n".utf8), name)
+            XCTAssertEqual(git(["diff", "HEAD", "--name-only", "--ignore-submodules=all"], in: named), "", name)
+            let now = files(named)
+            if name == "submodule" { XCTAssertEqual(now["sub/f"], Data("local change".utf8)) } else {
+                for path in ["a.txt", "b.txt", "ignored.txt", "folder/d.txt", "new/c.txt"] {
+                    XCTAssertEqual(now[path], Data("second\n".utf8), "\(name): \(path)")
+                }
             }
+            if name == "untracked" { XCTAssertEqual([now["note"], now[".DS_Store"]], [Data("mine\n".utf8), Data("mine\n".utf8)]) }
             XCTAssertEqual(files(other), otherBefore, name)
             XCTAssertEqual(rev(other), otherHead, name)
-            XCTAssertFalse(FileManager.default.fileExists(atPath: ran), "the hook ran")
+            XCTAssertFalse(fm.fileExists(atPath: ran), "\(name): the hook ran")
         }
     }
 
-    // spec-example: local-copy-source / update refuses and leaves the clone as it was
-    func testUpdateRefusesAndLeavesTheCloneAsItWas() throws {
+    // spec-example: local-copy-source / update refuses before it changes anything
+    func testUpdateRefusesBeforeItChangesAnything() throws {
         let fm = FileManager.default, nowhere = String(repeating: "1", count: 40), ran = base + "/program-ran"
         struct Case {
             let label: String, by: String, why: String
+            var template: String?   // instead of `clone`
             var folder: (String) -> String = { $0 }
             var commits: ((String) -> (String, String))?
             var prepare: (String, String) throws -> Void = { _, _ in }   // before `check`: the clone, the other clone
@@ -141,7 +158,11 @@ final class UpdateCloneTests: GitTestCase {
         }
         let path = "is not the real path", own = "no .git directory", data = "leads to other data"
         let config = "its .git/config sets ", work = "work tree of its own", checkout = "is not the one that was checked"
-        let git1 = "git did not fast-forward it"
+        let modules = "changes a submodule", changed = "it holds changes that are not committed", marked = "told to overlook changes"
+        let stands = "adds a file where "
+        let moved = try cloneWithSubmodule("moved-sub") { self.git(["commit", "-q", "--allow-empty", "-m", "2"], in: $0 + "/sub") }
+        let replaced = try cloneWithSubmodule("replaced-sub") {
+            self.git(["rm", "-q", "-f", "sub"], in: $0); try self.put("a file\n", $0 + "/sub") }
         let filter = { (named: String, _: String) in
             for step in ["clean", "smudge"] { self.git(["config", "filter.probe.\(step)", "touch '\(ran)'; cat"], in: named) }
         }
@@ -164,6 +185,9 @@ final class UpdateCloneTests: GitTestCase {
                  prepare: { named, other in try fm.createSymbolicLink(atPath: named + "/.git/extra", withDestinationPath: other) }),
             Case(label: "alternates", by: "check", why: data,
                  prepare: { named, other in try self.put(other + "/.git/objects\n", named + "/.git/objects/info/alternates") }),
+            Case(label: "grafts", by: "check", why: "changes the history", commits: { [to] named in (self.rev(named), to) }, prepare: { [to] named, _ in
+                self.commit(named, "local")
+                try self.put("\(to) \(self.rev(named))\n", named + "/.git/info/grafts") }),
             Case(label: "filter", by: "check", why: config + "filter.probe.clean", prepare: filter),
             Case(label: "configured hook", by: "check", why: config + "hook.probe.event", prepare: { named, _ in
                 self.git(["config", "hook.probe.event", "post-merge"], in: named)
@@ -174,10 +198,32 @@ final class UpdateCloneTests: GitTestCase {
                  prepare: { named, other in self.git(["config", "core.worktree", named], in: named) }),
             Case(label: "another commit", by: "check", why: "it is not at commit", commits: { [to] _ in (to, to) }),
             Case(label: "commit not held", by: "check", why: "it does not hold commit", commits: { [from] _ in (from, nowhere) }),
-            Case(label: "commit of its own", by: "check", why: "commits of its own", commits: { [to] named in (self.rev(named), to) },
+            Case(label: "commit of its own", by: "check", why: "does not follow from commit", commits: { [to] named in (self.rev(named), to) },
                  prepare: { named, _ in self.commit(named, "local") }),
             Case(label: "detached", by: "check", why: "no branch is checked out",
                  prepare: { named, _ in self.git(["checkout", "-q", "--detach"], in: named) }),
+            Case(label: "submodule moved", by: "check", why: modules, template: moved),
+            Case(label: "submodule replaced", by: "check", why: modules, template: replaced),
+            Case(label: "local change", by: "check", why: changed,
+                 prepare: { named, _ in try self.put("mine\n", named + "/kept.txt") }),
+            Case(label: "staged change", by: "check", why: changed, prepare: { named, _ in
+                try self.put("mine\n", named + "/a.txt"); self.git(["add", "a.txt"], in: named) }),
+            Case(label: "deleted file", by: "check", why: changed,
+                 prepare: { named, _ in try fm.moveItem(atPath: named + "/a.txt", toPath: named + "-a.txt") }),
+            Case(label: "folder replaced by a link", by: "check", why: changed, prepare: { named, _ in
+                try fm.moveItem(atPath: named + "/folder", toPath: named + "-folder")
+                try fm.createSymbolicLink(atPath: named + "/folder", withDestinationPath: named + "-folder") }),
+            Case(label: "assume-unchanged", by: "check", why: marked, prepare: { named, _ in
+                self.git(["update-index", "--assume-unchanged", "a.txt"], in: named); try self.put("mine\n", named + "/a.txt") }),
+            Case(label: "skip-worktree", by: "check", why: marked, prepare: { named, _ in
+                self.git(["update-index", "--skip-worktree", "a.txt"], in: named); try self.put("mine\n", named + "/a.txt") }),
+            Case(label: "untracked file in the way", by: "check", why: stands + "b.txt",
+                 prepare: { named, _ in try self.put("mine\n", named + "/b.txt") }),
+            Case(label: "ignored file in the way", by: "check", why: stands + "ignored.txt",
+                 prepare: { named, _ in try self.put("mine\n", named + "/ignored.txt") }),
+            Case(label: "link in the way", by: "check", why: stands + "new", prepare: { named, _ in
+                try fm.createDirectory(atPath: named + "-new", withIntermediateDirectories: true)
+                try fm.createSymbolicLink(atPath: named + "/new", withDestinationPath: named + "-new") }),
             Case(label: "replaced", by: "update", why: checkout, change: { [clone] named, _ in
                 try fm.moveItem(atPath: named, toPath: named + "-moved"); try fm.copyItem(atPath: clone, toPath: named) }),
             Case(label: "branch switched", by: "update", why: checkout,
@@ -187,19 +233,13 @@ final class UpdateCloneTests: GitTestCase {
             Case(label: "moved behind a link", by: "update", why: path, change: { named, _ in
                 try fm.moveItem(atPath: named, toPath: named + "-moved")
                 try fm.createSymbolicLink(atPath: named, withDestinationPath: named + "-moved") }),
-            Case(label: "local change in the way", by: "update", why: git1,
-                 prepare: { named, _ in try self.put("mine\n", named + "/a.txt") }),
-            Case(label: "untracked file in the way", by: "update", why: git1,
-                 prepare: { named, _ in try self.put("mine\n", named + "/b.txt") }),
-            Case(label: "ignored file in the way", by: "update", why: git1,
-                 prepare: { named, _ in try self.put("mine\n", named + "/ignored.txt") }),
-            Case(label: "index held", by: "update", why: git1,
-                 change: { named, _ in XCTAssertTrue(fm.createFile(atPath: named + "/.git/index.lock", contents: nil)) }),
+            Case(label: "changed after the check", by: "update", why: changed,
+                 change: { named, _ in try self.put("mine\n", named + "/kept.txt") }),
         ]
         for (i, c) in cases.enumerated() {
-            let (named, other) = try pair("refused-\(i)", from: clone)
+            let (named, other) = try pair("refused-\(i)", from: c.template ?? clone)
             try c.prepare(named, other)
-            let (x, y) = c.commits?(named) ?? (from, to)
+            let (x, y) = c.commits?(named) ?? (c.template == nil ? (from, to) : (rev(named), rev(named, "origin/main")))
             let state = { (dir: String) in [self.rev(dir), self.rev(dir, "origin/main")] }
             let otherBefore = (files(other), state(other))
             var before = (files(named), state(named))
@@ -207,7 +247,7 @@ final class UpdateCloneTests: GitTestCase {
             let checked = try script(["check", c.folder(named), x, y], other: other)
             XCTAssertEqual(checked.status, c.by == "check" ? 3 : 0, "\(c.label): \(checked.output)")
             if c.by == "check" {
-                XCTAssertTrue(checked.output.hasPrefix("refused") && checked.output.contains(c.why), "\(c.label): \(checked.output)")
+                XCTAssertTrue(checked.output.hasPrefix("refused, nothing was changed: ") && checked.output.contains(c.why), "\(c.label): \(checked.output)")
             } else {
                 try c.change(named, other)
                 before = (files(named), state(named))
@@ -217,7 +257,7 @@ final class UpdateCloneTests: GitTestCase {
             let token = c.by == "check" ? nowhere : checked.output
             let updated = try script(["update", c.folder(named), x, y, token], other: other)
             XCTAssertEqual(updated.status, 3, "\(c.label): \(updated.output)")
-            XCTAssertTrue(updated.output.contains("refused") && updated.output.contains(c.why), "\(c.label): \(updated.output)")
+            XCTAssertTrue(updated.output.hasPrefix("refused, nothing was changed: ") && updated.output.contains(c.why), "\(c.label): \(updated.output)")
             XCTAssertFalse(fm.fileExists(atPath: ran), "\(c.label): the program ran")
             XCTAssertEqual(files(named), before.0, c.label)
             XCTAssertEqual(state(named), before.1, c.label)
@@ -226,16 +266,19 @@ final class UpdateCloneTests: GitTestCase {
         }
     }
 
-    // spec-example: local-copy-source / update that git stops partway
-    func testUpdateThatGitStopsPartway() throws {
-        let (named, other) = try pair("partway", from: clone)
-        let checked = try script(["check", named, from, to], other: other)
-        XCTAssertEqual(checked.status, 0, checked.output)
-        // another git process holds the branch: git writes the files, then cannot move the branch
-        XCTAssertTrue(FileManager.default.createFile(atPath: named + "/.git/refs/heads/main.lock", contents: nil))
-        let updated = try script(["update", named, from, to, checked.output], other: other)
-        XCTAssertEqual(updated.status, 4, updated.output)
-        XCTAssertTrue(updated.output.contains("may not match its version"), updated.output)
+    // spec-example: local-copy-source / update that git does not finish
+    func testUpdateThatGitDoesNotFinish() throws {
+        for (name, lock, wrote) in [("branch", "refs/heads/main.lock", true), ("index", "index.lock", false)] {
+            let (named, other) = try pair("held-" + name, from: clone)
+            let checked = try script(["check", named, from, to], other: other)
+            XCTAssertEqual(checked.status, 0, checked.output)
+            XCTAssertTrue(FileManager.default.createFile(atPath: named + "/.git/" + lock, contents: nil))
+            let updated = try script(["update", named, from, to, checked.output], other: other)
+            XCTAssertEqual(updated.status, 4, "\(name): \(updated.output)")
+            XCTAssertTrue(updated.output.contains("may not match its version"), updated.output)
+            XCTAssertEqual(rev(named), from, name)
+            XCTAssertEqual(files(named)["a.txt"], Data((wrote ? "second\n" : "first\n").utf8), name)
+        }
     }
 
     func testWrongArguments() throws {
@@ -249,9 +292,9 @@ final class UpdateCloneTests: GitTestCase {
     /// The settings the script accepts are the ones the spec lists, no more and no fewer.
     func testAcceptedSettings() throws {
         let accepted = ["core.logallrefupdates", "remote.fork.url", "remote.fork.fetch", "remote.fork.gh-resolved", "branch.a.b.remote",
-                        "branch.a.b.merge", "branch.a.b.vscode-merge-base", "submodule.active", "submodule.a.url", "submodule.a.active", "user.name", "user.email"]
+                        "branch.a.b.merge", "branch.a.b.vscode-merge-base", "submodule.active", "submodule.a.url", "submodule.a.active", "user.name", "user.email", "lfs.repositoryformatversion"]
         let refused = ["core.fsmonitor", "core.hooksPath", "remote.fork.promisor", "remote.fork.url.x", "branch.main.mergeOptions",
-                       "submodule.recurse", "submodule.a.update", "extensions.worktreeConfig", "merge.autoStash", "user.x.name", "core.x.bare"]
+                       "submodule.recurse", "submodule.a.update", "extensions.worktreeConfig", "merge.autoStash", "user.x.name", "core.x.bare", "lfs.customtransfer.x.path"]
         for (i, key) in (accepted + refused).enumerated() {
             let (named, other) = try pair("setting-\(i)", from: clone)
             git(["config", key, "true"], in: named)
