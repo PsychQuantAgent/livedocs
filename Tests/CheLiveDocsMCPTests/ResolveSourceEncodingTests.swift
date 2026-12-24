@@ -28,5 +28,21 @@ final class ResolveSourceEncodingTests: XCTestCase {
         XCTAssertTrue((missed["note"] as? String)?.contains("fetch_docs") == true,
                       "a top-fetch miss must point the agent at the fallback path")
         XCTAssertEqual((missed["sources"] as? [[String: Any]])?.count, 1, "list survives the miss")
+
+        // a local copy has no top content by design: the note does not call that a failed fetch (#64)
+        let copy = DiscoverySource(kind: .localCopy, url: "local+plugin://docs@example/", fidelity: .high, freshness: .recent)
+        let note = parse(server.encodeSourcesWithTop([copy], topContent: nil))["note"] as? String
+        XCTAssertTrue(note?.contains("fetch_docs") == true && note?.contains("failed") == false, note ?? "no note")
+    }
+
+    /// A private repository without a local copy: say how one is found, not to search the web for it (#64).
+    func testNothingFoundForANamedRepository() {
+        let server = CheLiveDocsMCPServer()
+        XCTAssertEqual(server.noSources(repo: nil),
+                       #"{"sources":[],"note":"No primary source found. Fall back to context7/web and label it LOW fidelity."}"#)
+        let named = parse(server.noSources(repo: RepoID(parsing: "example-org/private-tools")!))
+        XCTAssertEqual((named["sources"] as? [Any])?.count, 0)
+        let note = named["note"] as? String ?? ""
+        XCTAssertTrue(note.contains("clone-roots") && !note.contains("Fall back"), note)
     }
 }

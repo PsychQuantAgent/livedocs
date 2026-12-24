@@ -100,7 +100,8 @@ from the copy already on your machine, without publishing anything and without y
   version or `HEAD`), and the remote as of the last sync: for a plugin, the version your local
   marketplace listing gives (as of the last marketplace update); for a clone, the commit its
   upstream named and whether that is ahead (as of the last fetch). `remote_newer: null` means it could
-  not be told. `repository_folder` is the folder of the repository that the copy's root is, as its
+  not be told. Files are read as they are on disk, so in a clone you work in they can hold changes
+  that are not in the commit named. `repository_folder` is the folder of the repository that the copy's root is, as its
   marketplace gives it now (`""`: all of the repository, `null`: unknown).
 - Installed plugins are found from Claude Code's own records: in `$CLAUDE_CONFIG_DIR` when it is
   an absolute path, in `~/.claude` when it is not set or is empty. Any other value (a relative

@@ -9,8 +9,9 @@
 # the checkout `check` saw (its .git directory and its branch).
 #
 # The script looks first and refuses before it changes anything; only then does it start git's
-# fast-forward. It takes on only a clone whose tracked files are exactly those of <from>, so that no
-# change of the user's can be lost. It does not fetch: <to> came with an earlier fetch. It runs nothing
+# fast-forward. It takes on only a clone in which `git status` finds no change to a tracked file, so
+# that no such change can be lost; what the user's own content filters or line-ending settings leave out
+# of git does not show there and is replaced, as in any update with git. It does not fetch: <to> came with an earlier fetch. It runs nothing
 # the clone holds: the clone's .git/config may set only the names in `settings` below, and no hook file
 # is run. The rest of the user's own git configuration applies as in any git command they run: content
 # filters (Git LFS for one, which may download the files it manages) and `hook.<name>` commands
@@ -74,7 +75,7 @@ branch=$(g symbolic-ref -q HEAD) || refuse "no branch is checked out"
 g cat-file -e "$to^{commit}" 2>/dev/null || refuse "it does not hold commit $to"
 g merge-base --is-ancestor "$from" "$to" 2>/dev/null ||
   refuse "commit $to does not follow from commit $from in the history it holds"
-changes=$(g diff-tree -r --no-renames "$from" "$to") || refuse "the two commits could not be compared"
+changes=$(g diff-tree -r --no-renames --ignore-submodules=none "$from" "$to") || refuse "the two commits could not be compared"
 ! grep -Eq '^:(160000 |[0-7]+ 160000 )' <<< "$changes" || refuse "commit $to changes a submodule"
 
 # nothing of the user's that the fast-forward would touch

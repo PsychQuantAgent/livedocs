@@ -76,12 +76,13 @@ final class UpdateCloneTests: GitTestCase {
 
     /// A clone with the submodule `sub`, one commit behind an upstream that `change` made. The
     /// submodule's own configuration names programs that write `submodule-program-ran`.
-    private func cloneWithSubmodule(_ name: String, change: (_ work: String) throws -> Void) throws -> String {
+    private func cloneWithSubmodule(_ name: String, ignored: Bool = false, change: (_ work: String) throws -> Void) throws -> String {
         let file = ["-c", "protocol.file.allow=always"], subOrigin = base + "/\(name)-sub"
         let origin = base + "/\(name).git", work = base + "/\(name)-work", clone = base + "/" + name
         git(["init", "-q", subOrigin]); commit(subOrigin, "f")
         git(["init", "-q", "--bare", origin]); git(["clone", "-q", origin, work])
         git(file + ["submodule", "--quiet", "add", subOrigin, "sub"], in: work)
+        if ignored { git(["config", "-f", ".gitmodules", "submodule.sub.ignore", "all"], in: work); git(["add", ".gitmodules"], in: work) }
         git(["commit", "-q", "-m", "x"], in: work)
         git(["push", "-q", "-u", "origin", "main"], in: work)
         git(file + ["clone", "-q", "--recurse-submodules", origin, clone])
@@ -161,6 +162,9 @@ final class UpdateCloneTests: GitTestCase {
         let modules = "changes a submodule", changed = "it holds changes that are not committed", marked = "told to overlook changes"
         let stands = "adds a file where "
         let moved = try cloneWithSubmodule("moved-sub") { self.git(["commit", "-q", "--allow-empty", "-m", "2"], in: $0 + "/sub") }
+        let hidden = try cloneWithSubmodule("hidden-sub", ignored: true) {
+            self.git(["commit", "-q", "--allow-empty", "-m", "2"], in: $0 + "/sub")
+            self.git(["update-index", "--cacheinfo", "160000,\(self.rev($0 + "/sub")),sub"], in: $0) }
         let replaced = try cloneWithSubmodule("replaced-sub") {
             self.git(["rm", "-q", "-f", "sub"], in: $0); try self.put("a file\n", $0 + "/sub") }
         let filter = { (named: String, _: String) in
@@ -203,6 +207,7 @@ final class UpdateCloneTests: GitTestCase {
             Case(label: "detached", by: "check", why: "no branch is checked out",
                  prepare: { named, _ in self.git(["checkout", "-q", "--detach"], in: named) }),
             Case(label: "submodule moved", by: "check", why: modules, template: moved),
+            Case(label: "submodule moved, ignored", by: "check", why: modules, template: hidden),
             Case(label: "submodule replaced", by: "check", why: modules, template: replaced),
             Case(label: "local change", by: "check", why: changed,
                  prepare: { named, _ in try self.put("mine\n", named + "/kept.txt") }),

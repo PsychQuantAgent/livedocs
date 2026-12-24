@@ -64,12 +64,15 @@ final class LookUpSkillTests: XCTestCase {
                                  "the response lists `localCopy` sources",
                                  "a `localCopy` source makes no `latest_version` call",
                                  "`true` → ask the user whether to update the copy, and update it only after they confirm",
+                                 "always ask, also when the difference seems not to matter",
                                  "when `check` refuses, do not ask: say why",
                                  "declined, or `false` → answer from the copy as it is",
                                  "`null` → answer from the copy and say the remote state is unknown",
                                  "update-clone.sh\" check '<local.copy>' <local.version> <local.remote_version>",
+                                 "Any other status: the check could not be made; say so, and do not ask.",
                                  "2. Ask, naming the folder and the two commits. After they confirm:",
                                  "update-clone.sh\" update '<local.copy>' <local.version> <local.remote_version> <token>",
+                                 "If it was stopped, or ended with any other status, say what you say after 4, and do not run it again",
                                  "call `resolve_source{repo}` again"], in: text)
         XCTAssertEqual(rules, rules.sorted(), "the rules are not in the spec's order")
     }

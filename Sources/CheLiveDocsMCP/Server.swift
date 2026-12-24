@@ -154,17 +154,13 @@ final class CheLiveDocsMCPServer {
             // sanitize/truncate pipeline as fetch_docs — never a second, laxer path.
             if args["fetch_top"]?.boolValue == true {
                 let (sources, topRaw) = await engine.resolveSourcesFetchingTop(req)
-                if sources.isEmpty {
-                    return #"{"sources":[],"note":"No primary source found. Fall back to context7/web and label it LOW fidelity."}"#
-                }
+                if sources.isEmpty { return noSources(repo: req.repo) }
                 let cap = max(0, args["max_bytes"]?.intValue ?? 200_000)
                 let content = topRaw.map { TextSanitize.truncateUTF8(TextSanitize.forModel($0), maxBytes: cap) }
                 return encodeSourcesWithTop(sources, topContent: content)
             }
             let sources = await engine.resolveSources(req)
-            if sources.isEmpty {
-                return #"{"sources":[],"note":"No primary source found. Fall back to context7/web and label it LOW fidelity."}"#
-            }
+            if sources.isEmpty { return noSources(repo: req.repo) }
             return encodeSources(sources)
 
         case "fetch_docs":
@@ -282,6 +278,16 @@ final class CheLiveDocsMCPServer {
     }
 
     /// Internal (not private) so the `local` object can be tested without a transport.
+    /// The answer when nothing was found. A named repository gets its own note: a web search cannot
+    /// help with a private one and would send its name out (#64).
+    func noSources(repo: RepoID?) -> String {
+        guard repo != nil else {
+            return #"{"sources":[],"note":"No primary source found. Fall back to context7/web and label it LOW fidelity."}"#
+        }
+        let note = "The repository can be read neither anonymously nor from a local copy. A private one is found when it is installed as a Claude Code plugin, or when the folder its clone is in is listed in ~/.config/livedocs/clone-roots. Do not look a private repository up on the web."
+        return jsonString(["sources": [Any](), "note": note])
+    }
+
     func encodeSources(_ sources: [DiscoverySource]) -> String {
         jsonString(["sources": sourcesArray(sources)])
     }
@@ -301,7 +307,9 @@ final class CheLiveDocsMCPServer {
                 "content": content
             ] as [String: Any]
         } else {
-            obj["note"] = "top_content unavailable (fetch failed) — descend sources with fetch_docs"
+            obj["note"] = sources.first?.kind == .localCopy
+                ? "top_content is not given for a local copy — read its files with fetch_docs"
+                : "top_content unavailable (fetch failed) — descend sources with fetch_docs"
         }
         return jsonString(obj)
     }

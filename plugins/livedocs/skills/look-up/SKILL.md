@@ -83,6 +83,7 @@ upgrade prompt. A bare conceptual question with no consuming project → skip th
   - For a **local copy** the "web-latest" signal is the `local` object's `remote_newer` (no web
     request is made for it):
     - `true` → ask the user whether to update the copy, and update it only after they confirm
+      — always ask, also when the difference seems not to matter
       (how: **Updating a local copy**, below; for a clone, when `check` refuses, do not ask: say
       why, and answer from the copy as it is);
     - declined, or `false` → answer from the copy as it is;
@@ -101,6 +102,7 @@ brought. The script does not fetch; if the user wants what the remote has now, t
 
    Exit status 0: it printed a token; keep it. 3: it refused; say why, and do not ask. It refuses,
    among others, a clone with changes that are not committed: only the user can put those aside.
+   Any other status: the check could not be made; say so, and do not ask.
 2. Ask, naming the folder and the two commits. After they confirm:
 
    ```sh
@@ -109,6 +111,9 @@ brought. The script does not fetch; if the user wants what the remote has now, t
 
    Exit status 0: updated. 3: refused, nothing was changed. 4: git began and did not finish, so the
    files may not match the version. Say which, with the reason it prints; do not try another way.
+   A filter such as Git LFS may download files, so give this command a long time limit. If it was
+   stopped, or ended with any other status, say what you say after 4, and do not run it again: a
+   second run would call its own half-done work changes that are not committed.
 
 Write the folder inside single quotes, each `'` in it as `'\''` — never double quotes, where `$` and
 backquotes would still be expanded.
