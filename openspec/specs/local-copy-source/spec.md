@@ -8,7 +8,7 @@ When a GitHub repository cannot be read anonymously (typically because it is pri
 
 ### Requirement: Local copies are listed only for a named repository that cannot be read remotely
 
-`resolve_source` SHALL accept an optional `repo` argument of the form `owner/name`, and its input schema SHALL declare `repo` as a string or null, where each part consists of letters, digits, `.`, `_` and `-` and neither part is `.` or `..`; any other string, and any value that is not a string, SHALL be rejected with an error naming the expected form. A JSON `null` SHALL be treated as `repo` not given. When `repo` is given, the system SHALL request `https://github.com/<owner>/<name>` anonymously through the same guarded HTTP client as every other fetch. That client SHALL neither store nor send cookies and SHALL use no stored credentials, so that no request it makes, the probe included, carries an `Authorization` or `Cookie` header its caller did not set. When that request returns a 2xx status, the system SHALL list the repository page as a `repoReadme` source and SHALL NOT look for a local copy. When it returns any other status or fails, the system SHALL look for local copies of that repository and list each one found as a `localCopy` source. When `repo` is not given, the system SHALL NOT look for local copies and its output SHALL be the same as before this capability existed.
+`resolve_source` SHALL accept an optional `repo` argument of the form `owner/name`, and its input schema SHALL declare `repo` as a string or null, where each part consists of letters, digits, `.`, `_` and `-` and neither part is `.` or `..`; any other string, and any value that is not a string, SHALL be rejected with an error naming the expected form. A JSON `null` SHALL be treated as `repo` not given. When `repo` is given, the system SHALL request `https://github.com/<owner>/<name>` anonymously through the same guarded HTTP client as every other fetch. That client SHALL neither store nor send cookies and SHALL use no stored credentials, so that no request it makes, the probe included, carries an `Authorization` or `Cookie` header its caller did not set. When that request returns a 2xx status, the system SHALL list the repository page as a `repoReadme` source and SHALL NOT look for a local copy. When it returns any other status or fails, the system SHALL look for local copies of that repository and list each one found as a `localCopy` source. When `repo` is not given, the system SHALL NOT look for local copies, and its routes and the form of its output SHALL be the same as before this capability existed. The one difference for every fetch is that the shared client keeps no cookies: a site that serves a page only to a client that returns the cookie it set on the way there is not read.
 
 #### Scenario: A readable repository is not replaced by a local copy
 
@@ -94,15 +94,19 @@ In every row a local copy of `example-org/private-tools` exists, `resolve_source
 
 
 <!-- @trace
-source: idd-64-fix14
-updated: 2026-12-19
+source: idd-64-fix18
+updated: 2026-12-25
 code:
+  - README.md
   - Sources/CheLiveDocsMCP/GitInfo.swift
-  - Sources/LiveDocsCore/HTTPClient.swift
   - Sources/LiveDocsCore/LocalCopy.swift
   - Tests/CheLiveDocsMCPTests/GitInfoTests.swift
-  - Tests/LiveDocsCoreTests/LocalCopyEngineTests.swift
+  - Tests/CheLiveDocsMCPTests/GitTestCase.swift
+  - Tests/CheLiveDocsMCPTests/LookUpSkillTests.swift
+  - Tests/CheLiveDocsMCPTests/UpdateCloneTests.swift
   - Tests/LiveDocsCoreTests/LocalCopyTests.swift
+  - plugins/livedocs/skills/look-up/SKILL.md
+  - plugins/livedocs/skills/look-up/scripts/update-clone.sh
 -->
 
 ---
@@ -334,7 +338,7 @@ code:
 ---
 ### Requirement: A local-copy source states which copy it is and the remote as of the last sync
 
-A `localCopy` source SHALL report, beside the fields every source has, which copy it is and its version, and the remote's state as of the last sync, determined from local data only and without network access. For an installed plugin: the copy is `<plugin>@<marketplace>`, its version is the installed version, the remote version is the version the marketplace's local plugin list gives for that plugin, and the remote is newer when that version is greater when compared as dot-separated numbers of any size (each part by its value, leading zeros ignored, with no upper limit). For a clone: the copy is the clone directory's real path, with no symbolic link in it, its version is the commit `HEAD` names when that commit exists in the clone (otherwise the version is unknown) — the commit of the checked-out branch, or the commit a detached `HEAD` holds, never a tag or another ref that is itself named `HEAD`, so that a branch without a commit yet has no version — and the remote is newer when the upstream of the checked-out branch belongs to the remote `origin` (its remote is `origin` and its ref is under `refs/remotes/origin/`, compared byte for byte) and `git rev-list --count HEAD..@{upstream}` reports more than zero. What git prints SHALL be taken as written, with only the line feed git ends its output with dropped, so that a branch whose name ends in a character Unicode counts as a blank (U+00A0, for one) is still found; the checked-out branch's name SHALL NOT be passed back to git, so that a branch whose name is not valid UTF-8 is handled like any other. Git SHALL be run only on data of the clone itself: with the clone's own `.git` directory named explicitly so that no other repository is found, without fetching missing objects, without replacement objects (`refs/replace/`), without the user's global or system git configuration, and with an environment holding only `PATH`, `HOME`, `TMPDIR`, the locale variables and the git variables this capability sets, so that no inherited git variable reaches it. Git SHALL NOT be run at all for a partial clone (a clone whose configuration sets `promisor` or `partialclonefilter` on a remote, or names `extensions.partialClone`), for a clone whose configuration contains an `include` or `includeIf` section, for a clone whose object store lists alternates (`.git/objects/info/alternates` or `.git/objects/info/http-alternates`), for a clone whose `.git` holds a `commondir` file (which points git at another repository's data), for a clone whose configuration has an `extensions.worktreeConfig` entry with any value, false included, or whose `.git` holds `config.worktree`, or for a clone whose `.git` contains a symbolic link anywhere, an entry that cannot be read or whose kind cannot be told, or more than 100,000 entries; the version and remote state of such a clone are unknown. Each setting SHALL be judged by the full key git reads — `include` and the `extensions` keys without a subsection, `includeIf` and the remote keys with one — so that a setting git does not read as one of these does not keep git from running. When the remote state cannot be determined (no marketplace version, no upstream, an upstream that is not a remote-tracking branch of `origin`, a partial clone, a clone with an `include`, alternates, `commondir`, a worktree config or a symbolic link inside `.git`, a `.git` that is not a repository, a version that is not dot-separated numbers), the source SHALL report it as unknown rather than as not newer. The `fidelity` of a `localCopy` source SHALL be `high`.
+A `localCopy` source SHALL report, beside the fields every source has, which copy it is and its version, and the remote's state as of the last sync, determined from local data only and without network access. For an installed plugin: the copy is `<plugin>@<marketplace>`, its version is the installed version, the remote version is the version the marketplace's local plugin list gives for that plugin, and the remote is newer when that version is greater when compared as dot-separated numbers of any size (each part by its value, leading zeros ignored, with no upper limit). For a clone: the copy is the clone directory's real path, with no symbolic link in it, its version is the commit `HEAD` names when that commit exists in the clone (otherwise the version is unknown) — the commit of the checked-out branch, or the commit a detached `HEAD` holds, never a tag or another ref that is itself named `HEAD`, so that a branch without a commit yet has no version — and the remote is newer when the upstream of the checked-out branch belongs to the remote `origin` (its remote is `origin` and its ref is under `refs/remotes/origin/`, compared byte for byte) and has commits that `HEAD` lacks (`git rev-list --count`), and the remote version is the commit that upstream names, as of the last fetch, which the clone already holds. What git prints SHALL be taken as written, with only the line feed git ends its output with dropped, so that a branch whose name ends in a character Unicode counts as a blank (U+00A0, for one) is still found; the checked-out branch's name SHALL NOT be passed back to git, so that a branch whose name is not valid UTF-8 is handled like any other. Git SHALL be run only on data of the clone itself: with the clone's own `.git` directory named explicitly so that no other repository is found, without fetching missing objects, without replacement objects (`refs/replace/`), without the user's global or system git configuration, and with an environment holding only `PATH`, `HOME`, `TMPDIR`, the locale variables and the git variables this capability sets, so that no inherited git variable reaches it. Git SHALL NOT be run at all for a partial clone (a clone whose configuration sets `promisor` or `partialclonefilter` on a remote, or names `extensions.partialClone`), for a clone whose configuration contains an `include` or `includeIf` section, for a clone whose object store lists alternates (`.git/objects/info/alternates` or `.git/objects/info/http-alternates`), for a clone whose `.git` holds a `commondir` file (which points git at another repository's data), for a clone whose configuration has an `extensions.worktreeConfig` entry with any value, false included, or whose `.git` holds `config.worktree`, or for a clone whose `.git` contains a symbolic link anywhere, an entry that cannot be read or whose kind cannot be told, or more than 100,000 entries; the version and remote state of such a clone are unknown. Each setting SHALL be judged by the full key git reads — `include` and the `extensions` keys without a subsection, `includeIf` and the remote keys with one — so that a setting git does not read as one of these does not keep git from running. When the remote state cannot be determined (no marketplace version, no upstream, an upstream that is not a remote-tracking branch of `origin`, a partial clone, a clone with an `include`, alternates, `commondir`, a worktree config or a symbolic link inside `.git`, a `.git` that is not a repository, a version that is not dot-separated numbers), the source SHALL report it as unknown rather than as not newer. The source SHALL also report `repository_folder`, the folder of the repository that the copy's root is: empty for a clone and for a plugin that is its whole repository, the folder its marketplace names now for a plugin installed from one, and unknown when the marketplace's records do not settle it (a path that leaves the repository or cannot be shown as written, a `git-subdir` source without a path, a relative path in a marketplace whose own source names a `path` or whose list sets `metadata.pluginRoot`, or another kind of source that names a path). The `fidelity` of a `localCopy` source SHALL be `high`.
 
 #### Scenario: An installed plugin behind its marketplace
 
@@ -355,11 +359,28 @@ A `localCopy` source SHALL report, beside the fields every source has, which cop
 
 ##### Example: clone upstream comparison
 
-| `git rev-list --count HEAD..@{upstream}` | Remote newer |
+| Commits the upstream has that `HEAD` lacks | Remote newer | Remote version |
+| --- | --- | --- |
+| 0 | no | the upstream's commit |
+| 3 | yes | the upstream's commit |
+| unknown (no upstream) | unknown | unknown |
+
+##### Example: where a copy sits in its repository
+
+| The copy | Repository folder |
 | --- | --- |
-| `0` | no |
-| `3` | yes |
-| fails (no upstream) | unknown |
+| a clone | empty |
+| a plugin whose source is `.` or `./` | empty |
+| a plugin whose source is `./plugin` or `./plugin/` | `plugin` |
+| a plugin whose source is `./plugins/docs` | `plugins/docs` |
+| a plugin whose source is `./a/../b` | unknown |
+| a plugin whose source is `./a` followed by a line feed and `b` | unknown |
+| a plugin with a `github` or `url` source | empty |
+| a plugin with a `github` source that also names a `path` | unknown |
+| a plugin with a `git-subdir` source whose path is `plugin` | `plugin` |
+| a plugin with a `git-subdir` source without a path | unknown |
+| a plugin whose source is `./plugin`, in a marketplace whose own source names a `path` | unknown |
+| a plugin whose source is `./plugin`, in a marketplace list with a `metadata.pluginRoot` | unknown |
 
 ##### Example: upstream kinds
 
@@ -452,13 +473,19 @@ In every row the listed clone of `example-org/private-tools` also has a valid or
 
 
 <!-- @trace
-source: idd-64-fix17
-updated: 2026-12-21
+source: idd-64-fix18
+updated: 2026-12-25
 code:
+  - README.md
   - Sources/CheLiveDocsMCP/GitInfo.swift
+  - Sources/LiveDocsCore/LocalCopy.swift
   - Tests/CheLiveDocsMCPTests/GitInfoTests.swift
+  - Tests/CheLiveDocsMCPTests/GitTestCase.swift
   - Tests/CheLiveDocsMCPTests/LookUpSkillTests.swift
+  - Tests/CheLiveDocsMCPTests/UpdateCloneTests.swift
+  - Tests/LiveDocsCoreTests/LocalCopyTests.swift
   - plugins/livedocs/skills/look-up/SKILL.md
+  - plugins/livedocs/skills/look-up/scripts/update-clone.sh
 -->
 
 ---
@@ -616,39 +643,99 @@ code:
 ---
 ### Requirement: The look-up skill routes private repository documentation to local copies
 
-The look-up skill SHALL treat a question about the documentation of a named GitHub repository as `has-local` when the repository cannot be read remotely, call `resolve_source` with `repo`, and read the listed `localCopy` source with `fetch_docs`. For a local copy the skill SHALL NOT call `latest_version`: the `local` object's `remote_newer` alone decides whether to ask about an update. The local copy SHALL be the answer, following the defer-to-local invariant of the `version-reconciliation` capability; when the source reports the remote as newer, the skill SHALL ask the user whether to update the local copy before answering, and the update SHALL be run by the agent only after the user confirms; the MCP server SHALL NOT update anything. The update command for a clone SHALL be the one the skill gives for after the user confirmed, with only its placeholders filled in, whose steps each run only when the one before succeeded: it lists git's repository-local environment variables (`git rev-parse --local-env-vars`, `GIT_DIR` and `GIT_INDEX_FILE` among them) and clears them, the list being neither empty nor the output of a failed command; enters the clone's directory (the `copy` the source reports, a real path); checks that git reports this very path as the top of its work tree (a real path, so that a path through a symbolic link is refused), that its `.git` is still the directory it was when the user was asked (the directory's number, which the skill reads with `ls -di .git` before asking), and that `HEAD` is still the `version` the source reported; and only then pulls with `--ff-only` and `--no-recurse-submodules`. No inherited variable, no enclosing repository and no directory put in the copy's place while the user was deciding, another clone at the same commit included, makes it act on another checkout. When a step before the pull fails, nothing in the copy SHALL have changed. The pull itself fetches before it finds that it cannot fast-forward, so when it fails, what the clone records of the remote MAY be newer; submodules are left as they are, so that a submodule that cannot be updated never makes a pull that updated the copy look like a failure. The directory SHALL be written inside single quotes with each `'` written as `'\''`, never inside double quotes, where the shell would still expand `$` and backquotes. After running an update, of a plugin or of a clone, and whether or not it reported a failure, the skill SHALL call `resolve_source` again and answer from the copy at the version it then reports, not the version from before. When that call lists the repository page instead, because the repository answered this time, the skill SHALL say the copy's version is unknown; when it lists nothing, the skill SHALL say that the copy is no longer there and SHALL NOT answer from it. After a reported failure the skill SHALL judge by that version, not by the failure: the same version as before means that the copy's files were not updated (what it records of the remote may still have changed); another version means that the copy is at that version now, which this update may or may not have done (the command also refuses a clone whose `HEAD` moved while the user was deciding). It SHALL say which, and SHALL NOT try another way to update. When the remote state is unknown, the skill SHALL say so instead of claiming the copy is current.
+The look-up skill SHALL treat a question about the documentation of a named GitHub repository as `has-local` when the repository cannot be read remotely, call `resolve_source` with `repo`, and read the listed `localCopy` source with `fetch_docs`. For a local copy the skill SHALL NOT call `latest_version`: the `local` object's `remote_newer` is the only sign of a newer version. The local copy SHALL be the answer, following the defer-to-local invariant of the `version-reconciliation` capability; when the source reports the remote as newer, the skill SHALL ask the user whether to update the local copy before answering, and the update SHALL be run by the agent only after the user confirms; the MCP server SHALL NOT update anything. What the user agrees to for a clone SHALL be one thing: this folder (the `copy` the source reports), from the commit it is at (`version`) to the commit the last fetch brought (`remote_version`). The skill SHALL run its script `scripts/update-clone.sh` twice, and no other git command, to do it: `check` with these three before it asks, and `update` with these three and the token `check` printed after the user agreed. When `check` refuses, the skill SHALL NOT ask: it SHALL say why, and answer from the copy as it is. The script SHALL look at the clone first, refuse when a condition below does not hold, and only then begin git's fast-forward from the first commit to the second. It SHALL NOT fetch, read the branch's upstream or a remote's address, or let a `GIT_*` variable of its environment decide anything. It SHALL refuse a folder that is not given by its real path or is not the top of a work tree with a `.git` directory of its own; a clone whose `.git` holds a `commondir` file, alternates, grafts or a symbolic link; and a clone whose own configuration (`.git/config`) sets any name outside this closed list, which SHALL NOT be extended by similarity: `core.repositoryformatversion`, `core.filemode`, `core.bare`, `core.logallrefupdates`, `core.ignorecase`, `core.precomposeunicode`, `remote.<name>.url`, `remote.<name>.fetch`, `remote.<name>.gh-resolved`, `branch.<name>.remote`, `branch.<name>.merge`, `branch.<name>.vscode-merge-base`, `submodule.active`, `submodule.<name>.url`, `submodule.<name>.active`, `user.name`, `user.email` and `lfs.repositoryformatversion`. None of these makes git run a program or read other data in a fast-forward. No hook file SHALL be run, neither the clone's own nor one of a `core.hooksPath` the user has set, so that nothing the clone holds is run. The rest of the user's own git configuration SHALL apply as it does in any git command they run: content filters and `hook.<name>` commands defined there do run, and a filter such as Git LFS may download the files it manages. The script SHALL also refuse a clone that is not at the first commit on a checked-out branch, does not hold the second, or whose history does not lead from the first to the second (a commit of its own, or a shallow history); a second commit that adds, removes or moves a submodule, also when `.gitmodules` tells git to ignore changes of it; and, in `update`, a checkout (its `.git` directory and its branch) other than the one `check` saw. So that no change of the user's that git sees can be lost, it SHALL refuse a clone in which `git status` reports a tracked file, or the index, as different from the first commit (submodule entries aside, which the fast-forward does not touch), or in which git is told to overlook such a difference (assume-unchanged or skip-worktree), and one in which anything but a folder stands where the second commit adds a file or a folder on the way to it, whether git ignores it or not. What the user's own content filters or line-ending settings leave out of git (notebook outputs that a filter strips, for one) is not such a change and is replaced where the second commit changes the file, as in any update with git. Files that are not tracked, and those of submodules, SHALL otherwise stay as they are. `check` SHALL exit 0 when it printed a token, and `update` only when the clone is at the second commit. Both SHALL exit 3 when they refused, before anything was changed. `update` SHALL exit 4 when git began the fast-forward and did not finish it, whether or not a file was changed, so that the files may not match the version; wrong arguments SHALL exit 64. The skill SHALL report which of these happened, SHALL after 4 say that the files may not match the version, and SHALL NOT try another way to update. An `update` that ended with any other status but 64, or was stopped (by a time limit, for one), SHALL be reported as after 4 and SHALL NOT be run again; a `check` that ended with any status but 0 or 3 SHALL be reported as a check that could not be made, and the skill SHALL NOT ask. What another process does between the script's checks and its fast-forward is outside what this requirement guards. The folder SHALL be written inside single quotes with each `'` written as `'\''`, never inside double quotes, where the shell would still expand `$` and backquotes. After running an update, of a plugin or of a clone, and whether or not it failed, the skill SHALL call `resolve_source` again and answer from the source whose `local.copy` is the copy it chose, at the version it now reports. When that call lists the repository page instead, the skill SHALL say the copy's version is unknown; when it lists other copies but not that one, or nothing, the skill SHALL say that the copy is no longer listed, and SHALL NOT present another copy as the updated one. A failed plugin update SHALL be reported as failed, with the version the copy reports, and no claim about its files. When the remote state is unknown, the skill SHALL say so instead of claiming the copy is current.
 
-No executable check for the routing: the skill is prose that the model follows, and a test can only check that words exist in the file, not that the model routes by them. The update line is checked by running it.
+The script is checked by running it. The routing is prose that the model follows: a test checks that the skill states these rules, not that the model follows them.
 
 #### Scenario: A private plugin's references are read locally
 
 - **WHEN** the user asks what an installed private plugin's references say
 - **THEN** the skill reads them through a `localCopy` source and answers from them, asking about an update first if the remote is newer
 
-##### Example: update command acts on the named clone
+##### Example: local copy rules in the skill
 
-In every row the command from the skill is run in bash and in zsh, for a clone one commit behind its origin at a path holding a space and a `'`, with the version it had when the user was asked, while, unless the row says otherwise, `GIT_DIR`, `GIT_WORK_TREE` and `GIT_INDEX_FILE` in the environment name another clone, also one commit behind. "Unchanged" covers `HEAD`, `origin/main` and the files. In every row the other clone's `HEAD`, `origin/main` and files are unchanged.
+- **GIVEN** the text of the look-up skill
+- **WHEN** its rules for a private repository's documentation are read in order
+- **THEN** they say: call `resolve_source` with `repo` and read the `localCopy` source; make no `latest_version` call; on `remote_newer` true ask the user before updating, unless the script's `check` refuses; update only after the user confirms; when declined or refused, or on false, answer from the copy as it is; on null say the remote state is unknown
 
-| Situation | Result |
+##### Example: update takes the clone to the commit agreed on
+
+The clone is at commit X, its last fetch brought commit Y one commit ahead, which changes one file and adds others, its folder's name holds a space and a `'`, and `GIT_DIR`, `GIT_WORK_TREE` and `GIT_INDEX_FILE` in the environment name another clone. The user's git configuration sets `submodule.recurse` and `merge.autoStash`. `check` and then `update` are run for that folder, X and Y. In every row both exit 0, the clone is at Y with the files of Y and no difference from it, its `origin/main` has not moved, and the other clone is unchanged.
+
+| Also true of the clone |
+| --- |
+| nothing else |
+| the branch's upstream was changed, after `check`, to a branch of another repository |
+| `origin` names an address that does not exist |
+| a `post-merge` hook file is installed (it does not run) |
+| the user's `core.hooksPath` names a folder with a `post-merge` hook file (it does not run) |
+| a submodule that Y does not change holds a local change, and its own configuration defines a content filter and a file monitor (its files stay as they are, and neither program runs) |
+| files that are not tracked, one of them ignored, stand where Y has nothing (they stay) |
+
+##### Example: update refuses before it changes anything
+
+As above, except for what the row says. In every row the script exits 3, and the clone's `HEAD`, `origin/main` and the content of every file, and the other clone, are as they were.
+
+| Situation | Refused by |
 | --- | --- |
-| nothing else | the named clone is at the origin's commit |
-| the directory given is a subdirectory of the named clone | the command fails; the named clone is unchanged |
-| the directory given is a symbolic link to the named clone | the command fails; the named clone is unchanged |
-| another repository now stands at the path | the command fails; that repository is unchanged |
-| another clone at the same commit, whose origin is a fork one commit ahead, now stands at the path | the command fails; that clone is unchanged |
-| the named clone had a commit of its own when the user was asked, which was undone while the user decided, so that it could fast-forward now | the command fails; the named clone is unchanged by it |
-| the shell holds `GIT_DIR` read-only, so that it cannot be cleared | the command fails; the named clone is unchanged |
-| listing git's variables fails, and only `GIT_DIR` names the other clone | the command fails; the named clone is unchanged |
-| listing git's variables succeeds with an empty list, and only `GIT_DIR` names the other clone | the command fails; the named clone is unchanged |
-| the named clone has a commit of its own, so that it cannot fast-forward | the command fails; its `HEAD` and files are unchanged, and its `origin/main` is the origin's commit |
-| the clone has `submodule.recurse` on and a submodule with a local change that the update would overwrite | the named clone is at the origin's commit; the submodule's file keeps the local change |
+| the folder is a subdirectory of the clone | `check` |
+| the folder is a symbolic link to the clone | `check` |
+| the folder is written with a trailing `/` | `check` |
+| the folder has no `.git` directory | `check` |
+| `.git` is a file that names the clone's data elsewhere | `check` |
+| `.git` is an empty directory, and the folder is inside another clone that is at X and holds Y | `check` |
+| `.git` holds a `commondir` file | `check` |
+| `.git` holds a symbolic link | `check` |
+| `.git/objects/info/alternates` exists | `check` |
+| `.git/info/grafts` makes a commit of the clone's own an ancestor of Y | `check` |
+| `.git/config` defines a content filter, and a file of Y uses it (its program does not run) | `check` |
+| `.git/config` defines a hook (its program does not run) | `check` |
+| `.git/config` has an `include` | `check` |
+| `.git/config` names another work tree | `check` |
+| the clone is at a commit other than X | `check` |
+| the clone does not hold Y | `check` |
+| the clone has a commit of its own on top of X, and is said to be at that commit | `check` |
+| `HEAD` is detached at X | `check` |
+| Y moves a submodule to another commit | `check` |
+| Y moves a submodule to another commit, and `.gitmodules` has `ignore = all` for it | `check` |
+| Y puts a file in the place of a submodule | `check` |
+| a tracked file has a local change | `check` |
+| a tracked file has a local change that is staged | `check` |
+| a tracked file was deleted | `check` |
+| a folder with a tracked file was replaced by a symbolic link to a copy of it | `check` |
+| a tracked file has a local change and is marked assume-unchanged | `check` |
+| a tracked file has a local change and is marked skip-worktree | `check` |
+| an untracked file stands where Y adds one | `check` |
+| a file that git ignores stands where Y adds one | `check` |
+| a symbolic link to another folder stands where Y adds a folder with a file | `check` |
+| after `check`, another clone at X that also holds Y was put in the folder's place | `update` |
+| after `check`, another branch at X was checked out | `update` |
+| after `check`, the branch got a commit of its own | `update` |
+| after `check`, a content filter was defined in `.git/config` | `update` |
+| after `check`, the clone was moved and the folder made a symbolic link to it | `update` |
+| after `check`, a tracked file was changed | `update` |
+
+##### Example: update that git does not finish
+
+In every row the script exits 4 and says that the files may not match the version.
+
+| After `check` | What git did |
+| --- | --- |
+| another git process holds the lock of the branch (`.git/refs/heads/main.lock`) | wrote the files, and could not move the branch |
+| another git process holds the index (`.git/index.lock`) | nothing |
 
 <!-- @trace
-source: idd-64-fix17
-updated: 2026-12-21
+source: idd-64-fix18
+updated: 2026-12-25
 code:
+  - README.md
   - Sources/CheLiveDocsMCP/GitInfo.swift
+  - Sources/LiveDocsCore/LocalCopy.swift
   - Tests/CheLiveDocsMCPTests/GitInfoTests.swift
+  - Tests/CheLiveDocsMCPTests/GitTestCase.swift
   - Tests/CheLiveDocsMCPTests/LookUpSkillTests.swift
+  - Tests/CheLiveDocsMCPTests/UpdateCloneTests.swift
+  - Tests/LiveDocsCoreTests/LocalCopyTests.swift
   - plugins/livedocs/skills/look-up/SKILL.md
+  - plugins/livedocs/skills/look-up/scripts/update-clone.sh
 -->
