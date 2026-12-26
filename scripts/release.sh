@@ -146,14 +146,16 @@ echo "    ..."
 # ---- Build universal binary --------------------------------------------------
 
 info "Building release binary (universal: arm64 + x86_64)..."
-swift build -c release --arch arm64
-swift build -c release --arch x86_64
-
-ARM64_BINARY=".build/arm64-apple-macosx/release/$BINARY_NAME"
-X64_BINARY=".build/x86_64-apple-macosx/release/$BINARY_NAME"
-if [[ ! -f "$ARM64_BINARY" || ! -f "$X64_BINARY" ]]; then
-    die "expected per-arch binaries missing (arm64: $ARM64_BINARY, x86_64: $X64_BINARY). build failed?"
-fi
+# Swift 6.4 puts every architecture in one folder, so each program is copied away before the next build replaces it.
+THIN_DIR="$DIST_DIR/thin"
+rm -rf "$THIN_DIR"; mkdir -p "$THIN_DIR"
+for arch in arm64 x86_64; do
+    swift build -c release --arch "$arch"
+    cp "$(swift build -c release --arch "$arch" --show-bin-path)/$BINARY_NAME" "$THIN_DIR/$arch"
+    [[ "$(lipo -archs "$THIN_DIR/$arch")" == "$arch" ]] || die "the build for $arch gave $(lipo -archs "$THIN_DIR/$arch")"
+done
+ARM64_BINARY="$THIN_DIR/arm64"
+X64_BINARY="$THIN_DIR/x86_64"
 
 mkdir -p "$DIST_DIR"
 # rm -f forces a fresh inode (macOS caches code-signature hashes per inode;
