@@ -1,4 +1,4 @@
-// swift-tools-version: 5.9
+// swift-tools-version: 6.0
 import PackageDescription
 
 // LiveDocs — primary-source-first "always latest docs" engine.
@@ -14,9 +14,9 @@ import PackageDescription
 // touching the network. The executable is a thin transport shell over it.
 let package = Package(
     name: "CheLiveDocsMCP",
-    platforms: [.macOS(.v13)],
+    platforms: [.macOS(.v15)],
     dependencies: [
-        .package(url: "https://github.com/modelcontextprotocol/swift-sdk.git", from: "0.10.0")
+        .package(url: "https://github.com/PsychQuant/che-mcp-kit-swift.git", .upToNextMinor(from: "0.3.0"))
     ],
     targets: [
         .target(
@@ -26,7 +26,7 @@ let package = Package(
         .executableTarget(
             name: "CheLiveDocsMCP",
             dependencies: [
-                .product(name: "MCP", package: "swift-sdk"),
+                .product(name: "CheMCPKit", package: "che-mcp-kit-swift"),
                 "LiveDocsCore"
             ],
             path: "Sources/CheLiveDocsMCP"
@@ -39,7 +39,7 @@ let package = Package(
         .testTarget(
             name: "CheLiveDocsMCPTests",
             dependencies: [
-                .product(name: "MCP", package: "swift-sdk"),
+                .product(name: "CheMCPKit", package: "che-mcp-kit-swift"),
                 "LiveDocsCore",
                 "CheLiveDocsMCP"
             ],
