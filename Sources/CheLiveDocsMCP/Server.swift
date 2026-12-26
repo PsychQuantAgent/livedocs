@@ -1,13 +1,12 @@
 import Foundation
-import MCP
+import CheMCPKit
 import LiveDocsCore
 
 /// MCP stdio server exposing the LiveDocs discovery engine. The fuzzy "which
 /// library" decision is the calling agent's job (a router skill); these tools
 /// take concrete inputs and do deterministic, primary-source-first work.
-final class CheLiveDocsMCPServer {
+final class CheLiveDocsMCPServer: Sendable {
     private let server: Server
-    private let transport: StdioTransport
     private let engine: DiscoveryEngine
     private let tools: [Tool]
 
@@ -32,13 +31,12 @@ final class CheLiveDocsMCPServer {
             version: LiveDocsVersion.current,
             capabilities: .init(tools: .init())
         )
-        self.transport = StdioTransport()
     }
 
-    func run() async throws {
+    /// Serves standard input and output until the input ends, and then ends the process.
+    func run() async -> Never {
         await registerHandlers()
-        try await server.start(transport: transport)
-        await server.waitUntilCompleted()
+        await StdioServer.run(server)
     }
 
     // MARK: - Tool definitions
@@ -116,18 +114,18 @@ final class CheLiveDocsMCPServer {
     // MARK: - Handlers
 
     private func registerHandlers() async {
-        await server.withMethodHandler(ListTools.self) { [tools] _ in
+        await server.setHandler(for: ListTools.self) { [tools] _, _ in
             ListTools.Result(tools: tools)
         }
-        await server.withMethodHandler(CallTool.self) { [weak self] params in
+        await server.setHandler(for: CallTool.self) { [weak self] params, _ in
             guard let self else {
-                return CallTool.Result(content: [.text(text: "Server unavailable", annotations: nil, _meta: nil)], isError: true)
+                return CallTool.Result(content: [.text("Server unavailable")], isError: true)
             }
             do {
                 let text = try await self.execute(name: params.name, args: params.arguments ?? [:])
-                return CallTool.Result(content: [.text(text: text, annotations: nil, _meta: nil)])
+                return CallTool.Result(content: [.text(text)])
             } catch {
-                return CallTool.Result(content: [.text(text: "Error: \(error.localizedDescription)", annotations: nil, _meta: nil)], isError: true)
+                return CallTool.Result(content: [.text("Error: \(error.localizedDescription)")], isError: true)
             }
         }
     }

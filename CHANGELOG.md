@@ -5,6 +5,16 @@
 - **Marketplace moved**: the plugin is now installed from the `claude-code-logos` marketplace (`/plugin marketplace add PsychQuantAgent/claude-code-logos`, then `/plugin install livedocs@claude-code-logos`), which includes this repository as a git submodule pinned to a release tag. This repository's own marketplace file (`livedocs-marketplace`) is removed. Existing installs switch once: `/plugin marketplace remove livedocs-marketplace`, then the two commands above. After a release, `scripts/release.sh` now prints the step that moves the submodule in `claude-code-logos` to the new tag. No change to the plugin or the binary.
 - **Repository moved**: this repository is now `PsychQuantAgent/livedocs` (was `PsychQuant/livedocs`). The wrapper's download source, the release and wiki scripts, the `.mcpb` manifest and the `User-Agent` slug name the new location; the old name redirects. Installed copies of the plugin get the wrapper change with the next release.
 
+### Added
+
+- MCP 2026-07-28, next to the older versions.
+
+### Changed
+
+- **macOS 15 is required**, because swift-sdk 1.0 needs it. 0.9.0 is the last version for macOS 13 and 14.
+- An idle server no longer wakes up. It used to look for input every 10 ms, once for each open client session.
+- swift-sdk 1.x through [che-mcp-kit-swift](https://github.com/PsychQuant/che-mcp-kit-swift), and Swift 6 language mode. Building needs Swift 6.2.3.
+
 ## [0.9.0]
 
 - **Explicit ecosystem hint syntax** for `look-up` — a `<ecosystem>:<name>` prefix (`npm:go`, `cran:dplyr`, `crates:serde@1.0.100`) forces a specific ecosystem, as an escape hatch for (1) package names shadowed by the fixed language set (`go`/`swift`/`r`/…, which otherwise route to runtime introspection) and (2) named-only registries (cran/crates/maven/…) that previously relied on the agent inferring the ecosystem. Classification precedence is URL → **ecosystem-hint** → Language → Package; splitting once at the first `:`, a hint is recognized only when the prefix (case-insensitively) is one of the nine known ecosystem ids, the remainder is non-empty, and the remainder's first character is not `/` (so a bare `npm:` and a URL scheme's `npm://x` are both NOT hints and fall through). Version pins compose (`crates:serde@1.0.100`). This is a plugin-shell (skill contract) change — the MCP binary is unchanged. The published `explicit-doc-lookup` spec's pin scenario is also reconciled with the crates/go/rubygems pin-honoring behavior shipped earlier.
