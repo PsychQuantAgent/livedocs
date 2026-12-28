@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+### Added
+
+- **Reminder to use livedocs for the Claude documentation**: the first time in a session that Claude is about to fetch the Claude Code or Claude API documentation with `curl`, `wget` or WebFetch, a `PreToolUse` hook refuses the call and names `livedocs:look-up` and `fetch_docs`. The same call goes through when it is tried again, and nothing is refused after that. Plugin-shell change only; the MCP binary is unchanged. (#74)
+
 ## [0.10.0] - 2026-12-26
 
 - **Marketplace moved**: the plugin is now installed from the `claude-code-logos` marketplace (`/plugin marketplace add PsychQuantAgent/claude-code-logos`, then `/plugin install livedocs@claude-code-logos`), which includes this repository as a git submodule pinned to a release tag. This repository's own marketplace file (`livedocs-marketplace`) is removed. Existing installs switch once: `/plugin marketplace remove livedocs-marketplace`, then the two commands above. After a release, `scripts/release.sh` now prints the step that moves the submodule in `claude-code-logos` to the new tag. No change to the plugin or the binary.

@@ -62,6 +62,12 @@ vs-context7 comparison harness. See
 | `test_detect.py` | 9 | `claude -p` stream-json parsing, `is_error` detection, LiveDocs trigger-signal recognition, and per-call tool-input capture (short name + input args). |
 | `test_corpus.py` | 4 | Corpus coverage guards (a golden case exists + a library-named adversarial negative exists + the explicit /livedocs:look-up shape set stays id-exact + the arg-sensitive cases pin their `expected_args`: language degrade, simple/scoped/non-npm-pypi pins, cran+zh, two URL forms, js alias, same-name shadowing, bare no-arg). |
 
+## Plugin hook (`python3 -m unittest discover -s plugins/livedocs/tests`)
+
+`test_docs_reminder.py` feeds the reminder hook the JSON that Claude Code would send, under the
+bash 3.2 of macOS, and checks its answer. It is separate from the two suites above and not in their
+counts. CI runs it in the macOS job.
+
 ## CI and the release gate
 
 - **CI** runs `swift build` + `swift test` **and the Python unit suite** on every push and
