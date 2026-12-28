@@ -18,6 +18,23 @@ exact latest version and the API contract itself, which a lossy index can't.
 | `latest_version` | Exact latest version + changelog/repo, from the registry. |
 | `introspect` | OpenAPI / GraphQL schema, or an installed CLI's `--help`/`--version`. |
 
+## Reminder hook
+
+The first time in a session that Claude is about to fetch the Claude Code or Claude
+API documentation with `curl`, `wget` or WebFetch, a `PreToolUse` hook refuses the call
+and tells Claude to use `livedocs:look-up` or `fetch_docs`. If livedocs does not work,
+the same call goes through when it is tried again; after the one reminder the hook lets
+everything pass until the session ends. Subagents share the reminder of their session.
+
+- **Addresses**: `code.claude.com/docs`, `platform.claude.com/docs`,
+  `platform.claude.com/llms.txt`, `docs.claude.com` and `docs.anthropic.com`. Calls to the
+  API, other sites, and an address that only appears in text are not affected.
+- **What it stores**: an empty file named after the session id, in `docs-reminder/` of the
+  plugin's data directory. Files older than 30 days are removed at the next reminder.
+- **Not caught**: an address held in a shell variable (`curl "$url"`), a fetch inside a
+  script or `sh -c`, commands longer than about 8 KB, and other programs.
+- **If anything goes wrong**, the call goes through.
+
 ## Install
 
 ```
