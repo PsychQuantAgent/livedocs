@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [0.11.0] - 2026-12-28
+
 ### Added
 
 - **Reminder to use livedocs for the Claude documentation**: the first time in a session that Claude is about to fetch the Claude Code or Claude API documentation with `curl`, `wget` or WebFetch, a `PreToolUse` hook refuses the call and names `livedocs:look-up` and `fetch_docs`. The same call goes through when it is tried again, and nothing is refused after that. Plugin-shell change only; the MCP binary is unchanged. (#74)
