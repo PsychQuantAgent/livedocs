@@ -198,7 +198,9 @@ when reading the fetched docs:
      part) → the copy's `README.md`. Any other page (an issue, a wiki page) → say that a local copy
      does not hold it. Name the file you read. If the URL names a branch, tag or commit, say
      which version the copy is at. An update is asked about as under **Version reconciliation**;
-   - lists nothing → say the repository can be read neither remotely nor locally; do not introspect.
+   - lists nothing → say the repository can be read neither remotely nor locally; do not introspect;
+   - has no `repo` parameter (server 0.9.0, the last one for macOS 13 and 14) → `fetch_docs` the URL
+     you were given, and say that this server reads no local copies.
 
    Any other URL: `resolve_source{docs_url}` → `fetch_docs`.
    Route to `introspect{kind:"openapi"|"graphql"}` instead only when the path is

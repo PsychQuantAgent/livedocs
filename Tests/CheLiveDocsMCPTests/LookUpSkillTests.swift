@@ -32,6 +32,7 @@ final class LookUpSkillTests: XCTestCase {
                                   "lists the repository page → `fetch_docs` the URL you were given",
                                   "lists a local copy → find the file there",
                                   "lists nothing → say the repository can be read neither remotely nor locally",
+                                  "has no `repo` parameter (server 0.9.0, the last one for macOS 13 and 14) → `fetch_docs` the URL you were given",
                                   "Any other URL: `resolve_source{docs_url}`",
                                   "Route to `introspect{kind:\"openapi\"|\"graphql\"}` instead only when",
                                   "`/graphql` → graphql; `/openapi.json`, `/openapi.yaml`, `/swagger.json`, `/swagger.yaml` → openapi",
