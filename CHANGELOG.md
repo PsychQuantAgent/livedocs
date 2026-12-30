@@ -2,9 +2,30 @@
 
 ## [Unreleased]
 
+### Added
+
 - **Private repositories, read from the copy on your machine** (#64): `resolve_source{repo:"owner/name"}` lists the local copies of a GitHub repository that cannot be read anonymously: the installed Claude Code plugin, else a git clone in a folder you listed in `~/.config/livedocs/clone-roots`. `fetch_docs` reads their files. The answer says which copy it is, its version, and whether the remote was newer at the last sync. The server changes nothing; the `look-up` skill offers to update a copy that is behind and does so only after you agree. Public repositories are read from the web as before. The HTTP client no longer stores or sends cookies.
+
+## [0.11.0] - 2026-12-28
+
+### Added
+
+- **Reminder to use livedocs for the Claude documentation**: the first time in a session that Claude is about to fetch the Claude Code or Claude API documentation with `curl`, `wget` or WebFetch, a `PreToolUse` hook refuses the call and names `livedocs:look-up` and `fetch_docs`. The same call goes through when it is tried again, and nothing is refused after that. Plugin-shell change only; the MCP binary is unchanged. (#74)
+
+## [0.10.0] - 2026-12-26
+
 - **Marketplace moved**: the plugin is now installed from the `claude-code-logos` marketplace (`/plugin marketplace add PsychQuantAgent/claude-code-logos`, then `/plugin install livedocs@claude-code-logos`), which includes this repository as a git submodule pinned to a release tag. This repository's own marketplace file (`livedocs-marketplace`) is removed. Existing installs switch once: `/plugin marketplace remove livedocs-marketplace`, then the two commands above. After a release, `scripts/release.sh` now prints the step that moves the submodule in `claude-code-logos` to the new tag. No change to the plugin or the binary.
 - **Repository moved**: this repository is now `PsychQuantAgent/livedocs` (was `PsychQuant/livedocs`). The wrapper's download source, the release and wiki scripts, the `.mcpb` manifest and the `User-Agent` slug name the new location; the old name redirects. Installed copies of the plugin get the wrapper change with the next release.
+
+### Added
+
+- MCP 2026-07-28, next to the older versions.
+
+### Changed
+
+- **macOS 15 is required**, because swift-sdk 1.0 needs it. 0.9.0 is the last version for macOS 13 and 14.
+- An idle server no longer wakes up. It used to look for input every 10 ms, once for each open client session.
+- swift-sdk 1.x through [che-mcp-kit-swift](https://github.com/PsychQuant/che-mcp-kit-swift), and Swift 6 language mode. Building needs Swift 6.2.3.
 
 ## [0.9.0]
 

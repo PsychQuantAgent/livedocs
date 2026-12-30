@@ -24,12 +24,12 @@ private final class ProbeHTTP: HTTPClient, @unchecked Sendable {
         lock.lock(); defer { lock.unlock() }; return _requests
     }
     func get(_ url: String, headers: [String: String]) async throws -> HTTPResponse {
-        lock.lock(); _requests.append(("GET", url, headers)); lock.unlock()
+        lock.withLock { _requests.append(("GET", url, headers)) }
         guard let status else { throw NoAnswer() }
         return HTTPResponse(status: status, contentType: "text/html", body: Data("page".utf8))
     }
     func post(_ url: String, body: Data, headers: [String: String]) async throws -> HTTPResponse {
-        lock.lock(); _requests.append(("POST", url, headers)); lock.unlock()
+        lock.withLock { _requests.append(("POST", url, headers)) }
         return HTTPResponse(status: 404, contentType: "text/html", body: Data())
     }
 }
@@ -132,7 +132,7 @@ final class LocalCopyEngineTests: XCTestCase {
             XCTAssertNil(cfg.urlCredentialStorage)
         }
         let client = URLSessionHTTPClient(timeout: 10, maxResponseBytes: 1_000_000, protocolClasses: [RecordingTransport.self])
-        RecordingTransport.headers = []
+        RecordingTransport.reset()
         // an address that needs no name lookup; the transport answers, so nothing leaves the machine
         _ = try await client.get("https://140.82.112.4/example-org/private-tools", headers: [:])
         _ = try await client.get("https://140.82.112.4/example-org/private-tools", headers: [:])
@@ -142,11 +142,16 @@ final class LocalCopyEngineTests: XCTestCase {
 
 /// A transport that answers 200 with a cookie and records the headers of every request.
 final class RecordingTransport: URLProtocol {
-    static var headers: [[String: String]] = []
+    // the loading thread writes, the test reads
+    private static let lock = NSLock()
+    nonisolated(unsafe) private static var _headers: [[String: String]] = []
+    static var headers: [[String: String]] { lock.withLock { _headers } }
+    static func reset() { lock.withLock { _headers = [] } }
     override class func canInit(with request: URLRequest) -> Bool { true }
     override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
     override func startLoading() {
-        RecordingTransport.headers.append(request.allHTTPHeaderFields ?? [:])
+        let sent = request.allHTTPHeaderFields ?? [:]
+        RecordingTransport.lock.withLock { RecordingTransport._headers.append(sent) }
         let response = HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: "HTTP/1.1",
                                        headerFields: ["Set-Cookie": "s=1; Path=/", "Content-Type": "text/plain"])!
         client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)

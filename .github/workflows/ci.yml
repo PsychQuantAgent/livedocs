@@ -17,18 +17,10 @@ permissions:
 jobs:
   test:
     name: swift test
-    # macos-15 ships newer Xcodes; the swift-sdk dependency needs Swift tools 6.1+,
-    # so the older default toolchain on macos-14 can't even resolve dependencies.
-    runs-on: macos-15
+    # swift-sdk 1.0 needs Swift 6.2.3; the default Xcode of macos-26 has it, the one of macos-15 does not.
+    runs-on: macos-26
     steps:
       - uses: actions/checkout@v4
-
-      - name: Select newest available Xcode (Swift 6.1+)
-        run: |
-          LATEST=$(ls -d /Applications/Xcode_16*.app 2>/dev/null | sort -V | tail -1)
-          if [ -z "$LATEST" ]; then LATEST=$(ls -d /Applications/Xcode_*.app | sort -V | tail -1); fi
-          echo "Selecting $LATEST"
-          sudo xcode-select -s "$LATEST"
 
       - name: Show Swift version
         run: swift --version
@@ -38,6 +30,10 @@ jobs:
 
       - name: Test
         run: swift test
+
+      # Here and not in the Python job: the hook must work with the bash 3.2 of macOS.
+      - name: Test the plugin's hook
+        run: python3 -m unittest discover -s plugins/livedocs/tests
 
   # Python unit suite (#48): no network, no `claude -p` — safe on the PR critical path.
   # This is what makes the front-page vs-context7 guards fire MECHANICALLY at the PR

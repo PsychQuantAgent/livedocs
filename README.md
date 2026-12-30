@@ -90,6 +90,10 @@ defeating gzip bombs), and returned text is stripped of control / ANSI / bidi ch
 | `latest_version` | Latest released version + changelog/repo, from the registry (9 ecosystems; version pinning on npm/pypi/crates/go/rubygems with a `pin_honored` signal). |
 | `introspect` | OpenAPI / GraphQL schema, an installed CLI's `--help`, an installed R package's version (`kind:"r-pkg"`), or the effective language-runtime version of the current project (`kind:"runtime"`, Python/Node/Go/Rust/Java/.NET/Swift/R; `javascript` aliases to node). Read-only. |
 
+The plugin also has a hook: the first time in a session that Claude is about to fetch the Claude
+Code or Claude API documentation with `curl`, `wget` or WebFetch, it refuses the call once and points
+to livedocs. Details: [plugin README](plugins/livedocs/README.md#reminder-hook).
+
 ## Private repositories (local copies)
 
 A plugin whose repository is private ships documentation the web cannot serve. livedocs reads it

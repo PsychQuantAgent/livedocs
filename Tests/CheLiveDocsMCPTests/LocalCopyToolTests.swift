@@ -1,7 +1,7 @@
 import XCTest
 @testable import CheLiveDocsMCP
 @testable import LiveDocsCore
-import MCP
+import CheMCPKit
 
 /// Every request is answered 404; no network.
 private struct NoHTTP: HTTPClient {
@@ -30,11 +30,11 @@ private final class CountingHTTP: HTTPClient, @unchecked Sendable {
     private var _count = 0
     var count: Int { lock.lock(); defer { lock.unlock() }; return _count }
     func get(_ url: String, headers: [String: String]) async throws -> LiveDocsCore.HTTPResponse {
-        lock.lock(); _count += 1; lock.unlock()
+        lock.withLock { _count += 1 }
         return LiveDocsCore.HTTPResponse(status: 404, contentType: "text/html", body: Data("nf".utf8))
     }
     func post(_ url: String, body: Data, headers: [String: String]) async throws -> LiveDocsCore.HTTPResponse {
-        lock.lock(); _count += 1; lock.unlock()
+        lock.withLock { _count += 1 }
         return LiveDocsCore.HTTPResponse(status: 404, contentType: "text/html", body: Data("nf".utf8))
     }
 }

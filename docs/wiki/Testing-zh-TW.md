@@ -65,6 +65,11 @@ python3 -m pytest evals/look-up/tests/  # 72 個 Python eval test
 | `test_detect.py` | 9 | `claude -p` stream-json 解析、`is_error` 偵測、LiveDocs 觸發訊號辨識、逐 call 工具輸入捕捉(short name + input args)。 |
 | `test_corpus.py` | 4 | corpus 覆蓋守衛(存在一個 golden case + 一個 library-named 對抗負面案例 + explicit /livedocs:look-up 各 argument shape 都有代表案例 + arg-sensitive 案例 pin 住 `expected_args`)。 |
 
+## Plugin 的 hook（`python3 -m unittest discover -s plugins/livedocs/tests`）
+
+`test_docs_reminder.py` 把 Claude Code 會送的 JSON 餵給提醒 hook，用 macOS 內建的 bash 3.2 執行，
+檢查它的回覆。它和上面兩套測試分開，不算在它們的數字裡。CI 在 macOS 的 job 跑它。
+
 ## CI 與 release gate
 
 - **CI** 每個 push / PR 跑 `swift build` + `swift test` **加上 Python unit suite**(#48)。

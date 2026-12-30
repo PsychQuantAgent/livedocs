@@ -932,9 +932,10 @@ final class LocalCopyTests: XCTestCase {
         XCTAssertEqual(mkfifo(root + "/pipe", 0o600), 0)
         let done = expectation(description: "read of the pipe returned")
         let box = ResultBox()
+        let locator = fx.locator()
         Thread.detachNewThread {
             do { _ = try LocalCopyReader.read(address: "local+plugin://docs-plugin@example-market/pipe",
-                                              locator: self.fx.locator(), maxBytes: 200_000)
+                                              locator: locator, maxBytes: 200_000)
                  box.set(nil)
             } catch { box.set(error) }
             done.fulfill()

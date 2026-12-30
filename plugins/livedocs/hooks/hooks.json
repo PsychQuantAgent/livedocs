@@ -1,0 +1,37 @@
+{
+  "description": "Once per session, remind Claude to use livedocs before it fetches the Claude Code or Claude API documentation with curl, wget or WebFetch. The same call goes through when it is tried again.",
+  "hooks": {
+    "PreToolUse": [
+      {
+        "matcher": "Bash",
+        "hooks": [
+          {
+            "type": "command",
+            "if": "Bash(curl *)",
+            "command": "bash",
+            "args": ["${CLAUDE_PLUGIN_ROOT}/scripts/docs-reminder.sh"],
+            "timeout": 5
+          },
+          {
+            "type": "command",
+            "if": "Bash(wget *)",
+            "command": "bash",
+            "args": ["${CLAUDE_PLUGIN_ROOT}/scripts/docs-reminder.sh"],
+            "timeout": 5
+          }
+        ]
+      },
+      {
+        "matcher": "WebFetch",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "bash",
+            "args": ["${CLAUDE_PLUGIN_ROOT}/scripts/docs-reminder.sh"],
+            "timeout": 5
+          }
+        ]
+      }
+    ]
+  }
+}
