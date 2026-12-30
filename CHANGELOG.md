@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+### Added
+
+- **Private repositories, read from the copy on your machine** (#64): `resolve_source{repo:"owner/name"}` lists the local copies of a GitHub repository that cannot be read anonymously: the installed Claude Code plugin, else a git clone in a folder you listed in `~/.config/livedocs/clone-roots`. `fetch_docs` reads their files. The answer says which copy it is, its version, and whether the remote was newer at the last sync. The server changes nothing; the `look-up` skill offers to update a copy that is behind and does so only after you agree. Public repositories are read from the web as before. The HTTP client no longer stores or sends cookies.
+
 ## [0.11.0] - 2026-12-28
 
 ### Added

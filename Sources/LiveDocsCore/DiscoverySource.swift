@@ -11,6 +11,7 @@ public enum SourceKind: String, Sendable, Equatable, CaseIterable {
     case registryDocs   // docs/changelog URL resolved deterministically via npm/PyPI
     case repoReadme     // GitHub README / CHANGELOG / releases (raw)
     case cliIntrospect  // `<tool> --help` / --json field discovery (live binary)
+    case localCopy      // a local copy (installed plugin / clone) of a repo the web cannot read
     case context7       // pre-built lossy index — fallback only
     case web            // last-resort web search
 }
@@ -50,6 +51,9 @@ public struct DiscoverySource: Sendable, Equatable {
     /// Resolved "latest version" string when the source could supply one
     /// (registry `.version`, a release tag). nil when the source is version-less.
     public let version: String?
+    /// Set only on a `localCopy` source: which copy, its version, and the remote as of
+    /// the last sync.
+    public let local: LocalCopy?
 
     public init(
         kind: SourceKind,
@@ -57,7 +61,8 @@ public struct DiscoverySource: Sendable, Equatable {
         fidelity: Fidelity,
         freshness: Freshness,
         title: String? = nil,
-        version: String? = nil
+        version: String? = nil,
+        local: LocalCopy? = nil
     ) {
         self.kind = kind
         self.url = url
@@ -65,6 +70,7 @@ public struct DiscoverySource: Sendable, Equatable {
         self.freshness = freshness
         self.title = title
         self.version = version
+        self.local = local
     }
 
     /// Ranking key — higher sorts first. Fidelity dominates (the whole point of

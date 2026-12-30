@@ -31,12 +31,12 @@ if [ $? -ne 0 ]; then
   echo "✗ swift test FAILED — refusing to stamp 'all green'." >&2
   printf '%s\n' "$SWIFT_OUT" | tail -20 >&2; exit 1
 fi
-# Grand total: prefer the single "Test Suite 'All tests'" Executed line (macOS
-# links one bundle); fall back to summing the per-bundle '.xctest' Executed lines
+# Grand total: add up the "Test Suite 'All tests'" Executed lines (one per bundle:
+# Swift 6.4 runs each test target's bundle by itself on macOS too); fall back to summing the per-bundle '.xctest' Executed lines
 # (Linux / multi-bundle CI emits one grand line per bundle, no combined line).
 SWIFT=$(printf '%s\n' "$SWIFT_OUT" \
   | grep -A1 "Test Suite 'All tests' passed" \
-  | grep -oE 'Executed [0-9]+' | grep -oE '[0-9]+' | tail -1)
+  | grep -oE 'Executed [0-9]+' | grep -oE '[0-9]+' | awk '{s+=$1} END{if (NR) print s}')
 if [ -z "$SWIFT" ]; then
   SWIFT=$(printf '%s\n' "$SWIFT_OUT" \
     | grep -A1 "xctest' passed" \

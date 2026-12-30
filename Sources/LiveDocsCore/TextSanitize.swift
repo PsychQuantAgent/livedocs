@@ -90,6 +90,11 @@ public enum TextSanitize {
             bytes += w
             end = s.index(after: idx)
         }
-        return String(s[s.startIndex..<end]) + "\n\n[...truncated at \(cap) bytes; raise max_bytes for the rest]"
+        return String(s[s.startIndex..<end]) + truncationNote(cap)
+    }
+
+    /// What follows content cut at `cap` bytes; one text for fetched and local content.
+    public static func truncationNote(_ cap: Int) -> String {
+        "\n\n[...truncated at \(cap) bytes; raise max_bytes for the rest]"
     }
 }

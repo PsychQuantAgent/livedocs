@@ -18,7 +18,7 @@ Swift MCP server (engine) + `look-up` skill (routing) + Python evals.
 ## Commands
 
 ```bash
-swift test                                   # 153 Swift tests (no network)
+swift test                                   # 235 Swift tests (no network)
 python3 -m pytest evals/look-up/tests/   # 72 Python tests (no API calls)
 python3 -m unittest discover -s plugins/livedocs/tests   # the plugin's reminder hook (no network)
 python3 evals/look-up/compare_context7.py --verify-live   # freshness snapshot drift check

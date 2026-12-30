@@ -2,23 +2,23 @@
 
 # Testing
 
-LiveDocs has two independent test suites — **225 tests, all green**. The Swift suite verifies
+LiveDocs has two independent test suites — **307 tests, all green**. The Swift suite verifies
 the engine; the Python suite verifies that the `look-up` *skill* actually triggers a
 LiveDocs query and answers currently, plus the vs-context7 comparison harness. Counts below
 are a snapshot; the source of truth is running the suites.
 
 ```bash
-swift test                                  # 153 Swift tests
+swift test                                  # 235 Swift tests
 python3 -m pytest evals/look-up/tests/  # 72 Python eval tests
 ```
 
-## Swift — 153 tests (`swift test`)
+## Swift — 235 tests (`swift test`)
 
 Split along the pure-core / MCP-shell architecture. `LiveDocsCore` is dependency-free and
 tested without a network (HTTP is injected as a fake); `CheLiveDocsMCP` covers the process
 and file-system layer.
 
-### `LiveDocsCoreTests` — 123 (pure logic)
+### `LiveDocsCoreTests` — 177 (pure logic)
 
 | File | Tests | Covers |
 |------|------:|--------|
@@ -36,15 +36,21 @@ and file-system layer.
 | `ETagCacheLRUTests` | 4 | Cache bounding (LRU eviction, byte budget, oversized-entry refusal). |
 | `ValidationTests` | 4 | Boundary validation (package/version strings can't inject URL structure). |
 | `RankingTests` | 2 | Fidelity-then-freshness ranking with a stable tiebreak. |
+| `LocalCopyTests` | 48 | Local copies of a private repository (#64): matching an installed plugin or a clone to `owner/name`, the folder limits (symbolic links, `..`, the home folder), reading files and folders without leaving the copy, and names that cannot be shown. |
+| `LocalCopyEngineTests` | 6 | When a local copy is offered: only for a named repository the web cannot read; a public one is answered as before. |
 
-### `CheLiveDocsMCPTests` — 30 (process / file layer)
+### `CheLiveDocsMCPTests` — 58 (process / file layer)
 
 | File | Tests | Covers |
 |------|------:|--------|
 | `RuntimeIntrospectTests` | 11 | Symlink version-file refusal (secret-exfil guard), uncovered-language fallback to the universal pin layer, canonical `mise.toml`, PATH-first executable resolution, uppercase-id acceptance with requested-id preservation (R / JavaScript), javascript↔node resolution equivalence. |
 | `ProcessRunnerTests` | 4 | Large output doesn't deadlock (concurrent pipe drain), exit code surfaces, timeout reported, SIGTERM→SIGKILL escalation. |
 | `LatestVersionEncodingTests` | 14 | `latest_version` tool boundary: `pin_honored` true/false/nil surfacing (incl. `false` in the nothing-resolved path, and absent when no pin asked), the Go `v`-prefix confirmed-pin case (must not read as not-applied), v-prefixed input building a valid confirm URL, npm not-found → latest+false, npm dist-tag / exact-pin discrimination (a moving tag is never a faked pin), RubyGems end-to-end pin (honored + not-found). |
-| `ResolveSourceEncodingTests` | 1 | #59 composite response boundary: top_content{url,title,content} rides with the ranked list; a top-fetch miss degrades to an explicit note (pointing at the fetch_docs fallback) with the list intact. |
+| `ResolveSourceEncodingTests` | 2 | #59 composite response boundary: top_content{url,title,content} rides with the ranked list; a top-fetch miss degrades to an explicit note (pointing at the fetch_docs fallback) with the list intact. |
+| `GitInfoTests` | 11 | What a clone says about itself without fetching: its commit, its upstream as of the last fetch, whether that is ahead, and which folder of the repository a copy is. |
+| `LocalCopyToolTests` | 8 | The `repo` argument and local addresses through the MCP tools: malformed values, two plugins of one repository, an unknown copy, the schema. |
+| `LookUpSkillTests` | 3 | The skill text states the routing and local-copy rules in the spec's order (not that a model follows them). |
+| `UpdateCloneTests` | 5 | `update-clone.sh` run on real clones: it takes a clone to the commit agreed on, refuses before anything changes, and reports a fast-forward git did not finish. |
 
 ## Python — 72 tests (`pytest evals/look-up/`)
 

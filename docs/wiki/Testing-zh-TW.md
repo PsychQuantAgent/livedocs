@@ -2,21 +2,21 @@
 
 # 測試
 
-LiveDocs 有兩套獨立 test suite —— **225 個 test,全綠**。Swift suite 驗證引擎;Python suite
+LiveDocs 有兩套獨立 test suite —— **307 個 test,全綠**。Swift suite 驗證引擎;Python suite
 驗證 `look-up` *skill* 是否真的會激起 LiveDocs 查詢並給出現行答案, 外加 vs-context7 比較
 harness。以下計數是快照;真正的 source of truth 是實際跑一次。
 
 ```bash
-swift test                                  # 153 個 Swift test
+swift test                                  # 235 個 Swift test
 python3 -m pytest evals/look-up/tests/  # 72 個 Python eval test
 ```
 
-## Swift — 153 個 test（`swift test`）
+## Swift — 235 個 test（`swift test`）
 
 依 pure-core / MCP-shell 架構分兩層。`LiveDocsCore` 無依賴、不碰網路(HTTP 用 fake 注入);
 `CheLiveDocsMCP` 覆蓋 process 與檔案系統層。
 
-### `LiveDocsCoreTests` — 123（純邏輯）
+### `LiveDocsCoreTests` — 177（純邏輯）
 
 | 檔案 | 數 | 測什麼 |
 |------|---:|--------|
@@ -34,15 +34,21 @@ python3 -m pytest evals/look-up/tests/  # 72 個 Python eval test
 | `ETagCacheLRUTests` | 4 | cache 有界(LRU 淘汰、byte 預算、過大 entry 拒收)。 |
 | `ValidationTests` | 4 | 邊界驗證(package/version 字串無法注入 URL 結構)。 |
 | `RankingTests` | 2 | fidelity → freshness 排序 + 穩定 tiebreak。 |
+| `LocalCopyTests` | 48 | 私有 repo 的本機副本（#64）：把已安裝的 plugin 或 clone 對應到 `owner/name`、資料夾的界線（symbolic link、`..`、家目錄）、讀檔與列資料夾時不離開副本，以及無法原樣顯示的檔名。 |
+| `LocalCopyEngineTests` | 6 | 什麼時候才列出本機副本：只在指名的 repo 從網路讀不到時；公開 repo 的回答照舊。 |
 
-### `CheLiveDocsMCPTests` — 30（process / 檔案層）
+### `CheLiveDocsMCPTests` — 58（process / 檔案層）
 
 | 檔案 | 數 | 測什麼 |
 |------|---:|--------|
 | `RuntimeIntrospectTests` | 11 | symlink 版本檔拒絕(防機密外洩)、未覆蓋語言 fallback 到 universal pin layer、canonical `mise.toml`、PATH-first executable 解析、大寫 id 接受且保留請求原 id(R / JavaScript)、javascript↔node 解析等價。 |
 | `ProcessRunnerTests` | 4 | 大輸出不 deadlock(並發讀 pipe)、exit code 浮現、timeout 回報、SIGTERM→SIGKILL escalation。 |
 | `LatestVersionEncodingTests` | 14 | `latest_version` 工具邊界:pin_honored true/false/nil surfacing(含 nothing-resolved 路徑的 false、無 pin 時缺席)、Go `v`-prefix 已確認 pin(不可誤判成 not-applied)、v-prefix 輸入建出正確 confirm URL、npm 找不到→latest+false、npm dist-tag/exact-pin 區分(移動 tag 絕不假裝成 pin)、RubyGems 端到端 pin(honored + not-found)。 |
-| `ResolveSourceEncodingTests` | 1 | #59 composite 回應邊界:top_content{url,title,content} 隨列表送出;top 抓取失敗降級為明確 note(指向 fetch_docs fallback)、列表不消失。 |
+| `ResolveSourceEncodingTests` | 2 | #59 composite 回應邊界:top_content{url,title,content} 隨列表送出;top 抓取失敗降級為明確 note(指向 fetch_docs fallback)、列表不消失。 |
+| `GitInfoTests` | 11 | clone 不必 fetch 就能說明自己：它的 commit、上次 fetch 時的 upstream、upstream 是不是比較新，以及副本是 repo 的哪個資料夾。 |
+| `LocalCopyToolTests` | 8 | 經由 MCP 工具使用 `repo` 引數與本機位址：格式錯誤的值、同一個 repo 的兩個 plugin、不存在的副本、schema。 |
+| `LookUpSkillTests` | 3 | skill 的文字依規格的順序寫出路由與本機副本的規則（不檢查模型是否照做）。 |
+| `UpdateCloneTests` | 5 | 在真的 clone 上跑 `update-clone.sh`：把 clone 帶到同意的 commit、在動任何東西之前拒絕，以及 git 沒有做完時照實回報。 |
 
 ## Python — 72 個 test（`pytest evals/look-up/`）
 
